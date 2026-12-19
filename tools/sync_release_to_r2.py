@@ -1,4 +1,4 @@
-"""Mirror the three public Link Downloader release packages into R2."""
+"""Mirror public Link Downloader release packages (Windows/Android and optional Linux) into R2."""
 
 import hashlib
 import json
@@ -12,13 +12,25 @@ from pathlib import Path
 from urllib.parse import quote
 
 
-REPOSITORY = "MoyerZhang-Claude/link-downloader"
+REPOSITORY = os.environ.get("GITHUB_REPOSITORY") or "MoyerZhang-Claude/link-downloader"
 MAX_BUCKET_BYTES = 9_000_000_000
-SUFFIXES = {
+PC_SUFFIXES = {
     "android.apk": "application/vnd.android.package-archive",
     "windows-setup.exe": "application/octet-stream",
     "windows.zip": "application/zip",
 }
+LINUX_SUFFIXES = {
+    "linux-x86_64.tar.gz.sha256": "text/plain; charset=utf-8",
+    "linux-x86_64.tar.gz": "application/gzip",
+}
+SUFFIXES = {**PC_SUFFIXES, **LINUX_SUFFIXES}
+
+
+def content_type(name):
+    for suffix in sorted(SUFFIXES, key=len, reverse=True):
+        if name.endswith("-" + suffix):
+            return SUFFIXES[suffix]
+    raise ValueError(f"Unexpected release asset: {name}")
 
 
 def get_release(tag):
@@ -34,10 +46,24 @@ def select_assets(release):
         raise ValueError(f"Unexpected release tag: {tag!r}")
     if release.get("draft") or release.get("prerelease"):
         raise ValueError("Only published stable releases can be mirrored")
-    expected = {f"LinkDownloader-{tag[1:]}-{suffix}" for suffix in SUFFIXES}
+    assets = {a["name"]: a for a in release["assets"]}
+    version = tag[1:]
+    expected = set()
+    for suffixes in (PC_SUFFIXES, LINUX_SUFFIXES):
+        wanted = {f"LinkDownloader-{version}-{suffix}" for suffix in suffixes}
+        present = wanted & assets.keys()
+        if present:
+            if present != wanted:
+                missing = ", ".join(sorted(wanted - present))
+                raise ValueError(f"Incomplete release asset set; missing: {missing}")
+            expected |= wanted
+    if not expected:
+        raise ValueError(
+            "The release must contain the Windows/Android packages or the Linux x86_64 package"
+        )
     selected = [a for a in release["assets"] if a["name"] in expected]
-    if {a["name"] for a in selected} != expected or len(selected) != 3:
-        raise ValueError("The release must contain the Android, Windows setup and Windows ZIP packages")
+    if {a["name"] for a in selected} != expected or len(selected) != len(expected):
+        raise ValueError("Unexpected or duplicate release assets")
     for asset in selected:
         if not re.fullmatch(r"sha256:[0-9a-f]{64}", asset.get("digest") or ""):
             raise ValueError(f"Missing GitHub SHA-256 digest: {asset['name']}")
@@ -119,9 +145,8 @@ def main():
                     continue
                 if old_digest:
                     raise ValueError(f"Refusing to replace a versioned file with different content: {name}")
-            content_type = next(value for suffix, value in SUFFIXES.items() if name.endswith("-" + suffix))
             s3.upload_file(str(paths[name]), bucket, name, ExtraArgs={
-                "ContentType": content_type,
+                "ContentType": content_type(name),
                 "ContentDisposition": f'attachment; filename="{name}"',
                 "CacheControl": "public, max-age=604800, immutable",
                 "Metadata": {"sha256": digest},

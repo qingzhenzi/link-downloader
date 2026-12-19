@@ -2,7 +2,7 @@
 
 把分享链接粘贴进来，就能下载里面的视频、图片和文件。抖音、B站、YouTube、X 等上千个网站，百度、夸克等网盘，还有磁力链接、Telegram 都行。
 
-免费、开源，有 Windows 电脑版和安卓版。使用前请先看 [使用条款与免责声明](#使用条款与免责声明)。
+免费、开源，有 Windows 电脑版、安卓版和 Linux x86_64 桌面版。使用前请先看 [使用条款与免责声明](#使用条款与免责声明)。
 
 **[下载最新版](https://github.com/MoyerZhang-Claude/link-downloader/releases/latest)** · [新手帮助](使用文档/新手帮助.md) · [功能说明](使用文档/功能说明.md) · QQ 交流群 **1139904997**
 
@@ -26,6 +26,7 @@
 | Windows 10 / 11 电脑（推荐） | `LinkDownloader-x.x.x-windows-setup.exe` | 双击安装，不需要管理员权限。装好后从桌面或开始菜单打开「链接解析下载器」 |
 | Windows 电脑，不想安装 | `LinkDownloader-x.x.x-windows.zip` | **解压整个文件夹**，双击里面的 `LinkDownloader.exe` |
 | 安卓手机（安卓 10 或更新，近几年的都行；纯血鸿蒙装不了） | `LinkDownloader-x.x.x-android.apk` | 下好以后点开安装。第一次会提示不允许安装未知应用：点「设置」，打开允许，再返回接着装 |
+| Linux x86_64 桌面 | `LinkDownloader-x.x.x-linux-x86_64.tar.gz` | 解压整个目录，先安装系统 FFmpeg，再运行里面的 `./LinkDownloader`；也可以运行 `./install.sh` 安装桌面菜单项 |
 
 - **升级**：有新版本时软件里会提示，点一下就能下载安装。安装包直接装在旧版上面就行；免安装版解压成一个新的文件夹来用。设置、登录、历史记录都还在。
 - **GitHub 下载慢、下不动**：发布页的更新说明开头有镜像下载地址，软件的更新窗口里也有「用镜像下载」。
@@ -77,7 +78,7 @@
 
 ## 支持的平台
 
-官方上游维护 Windows 和安卓版；本工作区新增了 Linux x86_64 桌面移植（见 `使用文档/Linux桌面版.md`），保留原有 Windows / 安卓行为，平台差异集中在 `app/platform/`。macOS 和 iOS 仍不在支持范围（[为什么](使用文档/开发说明.md#平台支持说明)）。
+官方上游维护 Windows 和安卓版；本工作区新增了 Linux x86_64 桌面移植（见 `使用文档/Linux桌面版.md`），保留原有 Windows / 安卓行为，平台差异集中在 `app/platform/`。推送 `v*` 标签或手动触发 GitHub Actions 会自动构建并发布 Linux 包，详见 Linux 文档。macOS 和 iOS 仍不在支持范围（[为什么](使用文档/开发说明.md#平台支持说明)）。
 
 想自己编译、改代码，看 [开发说明](使用文档/开发说明.md)。
 

@@ -15,6 +15,7 @@ import json
 import os
 from pathlib import Path
 import platform
+import re
 import shutil
 import subprocess
 import sys
@@ -29,6 +30,24 @@ from make_portable_zip import find_personal, version  # noqa: E402
 
 TARGET = 'linux-x86_64'
 APP_DIR = 'LinkDownloader'
+DEFAULT_UPDATE_REPO = 'MoyerZhang-Claude/link-downloader'
+_REPO_RE = re.compile(r'^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$')
+
+
+def update_repo():
+    """更新检查写入包内的 GitHub 仓库：CI 用 GITHUB_REPOSITORY，本地用 origin。"""
+    for name in ('GITHUB_REPOSITORY', 'LD_UPDATE_REPO'):
+        value = (os.environ.get(name) or '').strip()
+        if _REPO_RE.fullmatch(value):
+            return value
+    try:
+        remote = subprocess.check_output(['git', 'remote', 'get-url', 'origin'], cwd=ROOT, text=True).strip()
+        m = re.search(r'github\.com[:/]([^/]+/[^/]+?)(?:\.git)?/?$', remote)
+        if m and _REPO_RE.fullmatch(m.group(1)):
+            return m.group(1)
+    except (OSError, subprocess.CalledProcessError):
+        pass
+    return DEFAULT_UPDATE_REPO
 
 
 def require_tool(name):
@@ -76,6 +95,7 @@ def write_manifest(work):
         except importlib.metadata.PackageNotFoundError:
             pass
     (work / 'bundled_deps.json').write_text(json.dumps(deps, ensure_ascii=False, indent=2), encoding='utf-8')
+    (work / 'update_repo.txt').write_text(update_repo() + '\n', encoding='utf-8')
     return stamp
 
 
@@ -117,6 +137,7 @@ def add_package_files(folder):
         folder / APP_DIR, folder / '_internal' / 'pan-engine',
         folder / '_internal' / 'notices' / 'common.txt', folder / '_internal' / 'notices' / 'linux.txt',
         folder / '_internal' / 'app' / 'icon.png', folder / '_internal' / 'yt_dlp_ejs',
+        folder / '_internal' / 'update_repo.txt',
     ]
     missing = [str(p.relative_to(folder)) for p in required if not p.exists()]
     if missing:
@@ -174,6 +195,9 @@ def validate(folder):
         raise ValueError('随包许可文本不完整')
     if 'PySide6' not in linux or 'LGPL' not in linux:
         raise ValueError('Linux 许可文本缺少 Qt/PySide6 声明')
+    repo = (folder / '_internal' / 'update_repo.txt').read_text(encoding='utf-8').strip()
+    if not _REPO_RE.fullmatch(repo):
+        raise ValueError('包内的更新检查仓库地址不合法：' + repo)
     if shutil.which('desktop-file-validate'):
         r = subprocess.run(['desktop-file-validate', str(folder / 'LinkDownloader.desktop')],
                            capture_output=True, text=True)

@@ -98,6 +98,25 @@ class ParseRelease(unittest.TestCase):
         data['assets'] = [a for a in data['assets'] if not a['name'].endswith('.zip')]
         self.assertEqual(app_update.parse_release(data, 'windows', '2.4.1')['mirror_zip'], '')
 
+    def test_linux_asset_and_custom_repo(self):
+        """Linux 发布包在当前仓库时查当前仓库，且不指向没有托管该包的镜像域名。"""
+        data = release(version='9.9.9')
+        data['assets'].append({'name': 'LinkDownloader-9.9.9-linux-x86_64.tar.gz', 'size': 300,
+                               'browser_download_url': 'https://example.invalid/linux.tar.gz',
+                               'digest': 'sha256:' + 'ab' * 32})
+        with mock.patch.object(app_update, '_packaged_repo', return_value=''):
+            rel = app_update.parse_release(data, 'linux', '2.4.1')
+            self.assertEqual(rel['name'], 'LinkDownloader-9.9.9-linux-x86_64.tar.gz')
+            self.assertEqual(rel['mirror'], 'https://dl.moyerzhang.com/LinkDownloader-9.9.9-linux-x86_64.tar.gz')
+        with mock.patch.object(app_update, '_packaged_repo', return_value='qingzhenzi/link-downloader'):
+            self.assertEqual(app_update.repo_for('linux'), 'qingzhenzi/link-downloader')
+            self.assertEqual(app_update.repo_for('windows'), 'MoyerZhang-Claude/link-downloader')
+            self.assertEqual(app_update._api_for('linux'),
+                             'https://api.github.com/repos/qingzhenzi/link-downloader/releases/latest')
+            rel = app_update.parse_release(data, 'linux', '2.4.1')
+            self.assertEqual((rel['name'], rel['mirror'], rel['mirror_zip']),
+                             ('LinkDownloader-9.9.9-linux-x86_64.tar.gz', '', ''))
+
 
 class ParseNotes(unittest.TestCase):
     def test_groups_in_fixed_order_and_platform_filter(self):

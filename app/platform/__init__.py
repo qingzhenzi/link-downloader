@@ -1,7 +1,7 @@
 """跨平台适配层：业务代码只从这里获取平台相关能力。"""
 from .paths import (
     IS_ANDROID, IS_LINUX, IS_MACOS, IS_POSIX, IS_WINDOWS,
-    app_root, binary_name, cache_root, data_root, default_download_dir,
+    app_root, binary_name, bundle_root, cache_root, data_root, default_download_dir,
     ffmpeg_dir, ffmpeg_path, ffprobe_path, is_frozen, legacy_pandl_dir,
     pan_engine_path, runtime_binary, tool_path,
 )
@@ -27,7 +27,7 @@ def update_platform() -> str:
 
 __all__ = [
     'IS_ANDROID', 'IS_LINUX', 'IS_MACOS', 'IS_POSIX', 'IS_WINDOWS',
-    'app_root', 'binary_name', 'cache_root', 'data_root', 'default_download_dir',
+    'app_root', 'binary_name', 'bundle_root', 'cache_root', 'data_root', 'default_download_dir',
     'ffmpeg_dir', 'ffmpeg_path', 'ffprobe_path', 'is_frozen', 'legacy_pandl_dir',
     'pan_engine_path', 'runtime_binary', 'tool_path',
     'open_path', 'reveal_path', 'trash_path',

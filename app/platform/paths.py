@@ -34,8 +34,13 @@ def app_root() -> str:
     return str(Path(__file__).resolve().parents[2])
 
 
-def _bundle_root() -> str:
+def bundle_root() -> str:
+    """PyInstaller 解包目录（_internal）；源码运行时就是程序根目录。"""
     return getattr(sys, '_MEIPASS', app_root())
+
+
+# 内部旧名字保留，避免已有调用变动
+_bundle_root = bundle_root
 
 
 def _xdg_dir(env_name: str, fallback: str) -> str:

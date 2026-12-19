@@ -1,0 +1,136 @@
+# 推送 v* 标签或手动触发：在 GitHub 的 Linux 机器上构建 Linux x86_64 目标，
+# 通过仓库自带的 GITHUB_TOKEN 创建/更新 GitHub Release 并上传 tar.gz 与 .sha256。
+# 不需要 Windows/Android 签名密钥或 R2 密钥。
+name: 发布 Linux 桌面版
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 发布标签（留空自动使用 v<APP_VERSION>）
+        required: false
+        default: ''
+      draft:
+        description: 只创建草稿 Release
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-linux-${{ github.ref_name }}-${{ inputs.tag }}
+  cancel-in-progress: false
+
+jobs:
+  linux:
+    name: 构建并发布 Linux x86_64
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+          cache: pip
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: pan/go.mod
+          cache-dependency-path: pan/go.sum
+      - name: 安装系统和 Python 依赖
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            ffmpeg openssl desktop-file-utils libegl1 libxkbcommon-x11-0 libxcb-cursor0
+          python -m pip install -c constraints.txt -r requirements.txt
+      - name: 构建 Linux 目标并运行包内自检
+        run: python -X utf8 tools/build_linux.py
+      - name: 校验版本和发布产物
+        id: meta
+        shell: bash
+        env:
+          TAG_INPUT: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || '' }}
+        run: |
+          set -euo pipefail
+          ver=$(python -X utf8 - <<'PY'
+          import re
+          from pathlib import Path
+          text = Path('app/__init__.py').read_text(encoding='utf-8')
+          print(re.search(r"APP_VERSION = '([^']+)'", text).group(1))
+          PY
+          )
+          if [ "${GITHUB_EVENT_NAME}" = "push" ]; then
+            tag="${GITHUB_REF_NAME}"
+          else
+            tag="${TAG_INPUT:-v${ver}}"
+          fi
+          if [ "$tag" != "v$ver" ]; then
+            echo "发布标签 $tag 与 app/__init__.py 的版本 v$ver 不一致" >&2
+            exit 1
+          fi
+          if git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then
+            tag_commit=$(git rev-parse "$tag^{commit}")
+            if [ "$tag_commit" != "$GITHUB_SHA" ]; then
+              echo "标签 $tag 指向 $tag_commit，不是当前提交 $GITHUB_SHA；请检出对应提交发布或使用新标签" >&2
+              exit 1
+            fi
+            echo "tag_exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "tag_exists=false" >> "$GITHUB_OUTPUT"
+          fi
+          tarball="dist/linux/LinkDownloader-${ver}-linux-x86_64.tar.gz"
+          test -s "$tarball"
+          (cd dist/linux && sha256sum -c "$(basename "$tarball").sha256")
+          {
+            echo "version=$ver"
+            echo "tag=$tag"
+            echo "tarball=$tarball"
+            echo "sha256=${tarball}.sha256"
+          } >> "$GITHUB_OUTPUT"
+      - name: 准备发布说明
+        env:
+          VER: ${{ steps.meta.outputs.version }}
+        run: |
+          set -euo pipefail
+          notes="$RUNNER_TEMP/release-notes-linux.md"
+          if [ -f "发布说明/${VER}.md" ]; then
+            cp "发布说明/${VER}.md" "$notes"
+            printf '\n\n---\n\n' >> "$notes"
+          else
+            printf '## 更新内容\n\n' > "$notes"
+          fi
+          {
+            printf '## Linux x86_64 桌面版\n\n'
+            printf -- '- 文件：`LinkDownloader-%s-linux-x86_64.tar.gz`\n' "$VER"
+            printf -- '- 校验文件：`LinkDownloader-%s-linux-x86_64.tar.gz.sha256`\n' "$VER"
+            printf -- '- 需要系统已安装 FFmpeg 与 ffprobe；解压后直接运行 `./LinkDownloader`，或运行 `./install.sh` 安装桌面菜单项。\n'
+          } >> "$notes"
+      - name: 创建或更新 GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.meta.outputs.tag }}
+          VER: ${{ steps.meta.outputs.version }}
+          TAG_EXISTS: ${{ steps.meta.outputs.tag_exists }}
+          DRAFT: ${{ github.event_name == 'workflow_dispatch' && inputs.draft || false }}
+        run: |
+          set -euo pipefail
+          tarball="dist/linux/LinkDownloader-${VER}-linux-x86_64.tar.gz"
+          sha="${tarball}.sha256"
+          notes="$RUNNER_TEMP/release-notes-linux.md"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$tarball" "$sha" --clobber
+            echo "已更新 Release $TAG 的 Linux 发布包"
+          else
+            args=(release create "$TAG" "$tarball" "$sha" --title "$TAG" --notes-file "$notes")
+            if [ "$TAG_EXISTS" != "true" ]; then
+              args+=(--target "$GITHUB_SHA")
+            fi
+            if [ "$DRAFT" = "true" ]; then
+              args+=(--draft)
+            fi
+            gh "${args[@]}"
+          fi

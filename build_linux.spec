@@ -16,6 +16,8 @@ with open(os.path.join(work, 'ytdlp_version.txt'), 'w', encoding='utf-8') as _f:
     _f.write(_ytv.__version__)
 datas.append((os.path.join(work, 'ytdlp_version.txt'), '.'))
 datas.append((os.path.join(work, 'bundled_deps.json'), '.'))
+# 更新检查使用的 GitHub 仓库（当前仓库/上游）：Linux 自动发布到自己的仓库时不能查错地方
+datas.append((os.path.join(work, 'update_repo.txt'), '.'))
 
 excludes = ['tkinter', 'unittest', 'pydoc', 'PySide6.QtQml', 'PySide6.QtQuick',
             'PySide6.QtSql', 'PySide6.QtTest', 'PySide6.QtPdf', 'PySide6.QtPrintSupport',

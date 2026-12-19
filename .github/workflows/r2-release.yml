@@ -27,9 +27,23 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.13'
+      - name: 检查 R2 密钥是否已配置
+        id: r2
+        env:
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+        run: |
+          if [ -n "$R2_ACCESS_KEY_ID" ] && [ -n "$R2_SECRET_ACCESS_KEY" ]; then
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "未配置 R2 密钥，跳过镜像同步"
+          fi
       - name: 安装 R2 S3 客户端
+        if: steps.r2.outputs.configured == 'true'
         run: python -m pip install boto3==1.44.23
       - name: 校验并同步正式安装包
+        if: steps.r2.outputs.configured == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ github.event.release.tag_name || inputs.tag || 'latest' }}

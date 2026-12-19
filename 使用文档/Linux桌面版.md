@@ -61,9 +61,21 @@ mkdir -p pan/bin
 .venv/bin/python tools/build_linux.py
 ```
 
-脚本会编译 Linux 版 `pan-engine`、执行 PyInstaller（`build_linux.spec`）、检查包内个人数据与文件类型、在隔离数据目录运行打包产物的 `--selftest`（校验 FFmpeg/yt-dlp/浏览器查找和登录信息加解密），最后输出 `dist/linux/LinkDownloader-<版本>-linux-x86_64.tar.gz` 和 `.sha256`。
+脚本会编译 Linux 版 `pan-engine`、执行 PyInstaller（`build_linux.spec`）、检查包内个人数据与文件类型、在隔离数据目录运行打包产物的 `--selftest`（校验 FFmpeg/yt-dlp/浏览器查找和登录信息加解密），最后输出 `dist/linux/LinkDownloader-<版本>-linux-x86_64.tar.gz` 和 `.sha256`。构建时会把 `GITHUB_REPOSITORY`（本地则取 `origin` 仓库地址）写入包内 `update_repo.txt`，让 Linux 版检查更新时查询当前仓库；也可以用环境变量 `LD_UPDATE_REPO=owner/repo` 覆盖。
 
 测试环境使用 Qt 的 `QT_QPA_PLATFORM=offscreen` 可直接运行界面和自检；`tools/release_check.py --bare 两端一致性 核心离线测试 软件更新测试 审计用例 内核接口` 可在 Linux 上运行除 Windows 专属权限/DPAPI 用例以外的检查。
+
+## 自动构建与发布（GitHub Actions）
+
+仓库包含 `.github/workflows/release-linux.yml`，这是 CI 中的自动发布流程：
+
+- **触发方式**：
+  - 推送 `v*` 标签（标签必须与 `app/__init__.py` 的 `APP_VERSION` 一致，例如 `v2.9.2`）；
+  - 或在 GitHub Actions 页面手动运行「发布 Linux 桌面版」，可选填写标签（留空自动使用 `v<APP_VERSION>`）和是否只建草稿 Release。
+- **流程**：`ubuntu-latest` 上安装 Python 3.12、Go、FFmpeg、桌面校验工具和 `requirements.txt` 依赖 → 运行 `tools/build_linux.py` 构建并执行包内自检 → 校验 tar.gz 的 `.sha256` → 用 `GITHUB_TOKEN` 创建/更新 GitHub Release，上传 `LinkDownloader-<版本>-linux-x86_64.tar.gz` 和 `.sha256`。有 `发布说明/<版本>.md` 时会附在 Release 说明里，并追加 Linux 包说明。
+- **权限**：工作流声明了 `permissions: contents: write`；仓库需要允许 Actions 使用读写权限（fork 仓库首次使用还要在 Actions 页面启用工作流）。
+- **更新检查**：打包时自动写入当前 GitHub 仓库，Linux 版检查更新时会查这个仓库的 Release；自建仓库没有上游 `dl.moyerzhang.com` 镜像域名，因此 Linux 更新窗口不会显示上游镜像按钮，直接走 GitHub Release 下载/发布页。
+- **R2 镜像（可选）**：原有的「同步安装包到 Cloudflare R2」工作流现在也能识别 Linux 发布资源（tar.gz 和 `.sha256`），但只有配置了 `R2_ACCESS_KEY_ID` / `R2_SECRET_ACCESS_KEY` 才执行；没有配置时会跳过并保持成功，不影响自动发布。
 
 ## 注意
 

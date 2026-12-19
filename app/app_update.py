@@ -1,4 +1,4 @@
-"""检查软件本身有没有新版本（电脑版和安卓版共用）。
+"""检查软件本身有没有新版本（Windows / Android / Linux 桌面版共用）。
 
 看 GitHub 上最新的发布（Release）。电脑版和安卓版不一定同时更新（比如 v2.1.1 只有安卓版变了），
 所以不看发布的标签，而是看附件文件名里的版本号：
@@ -28,6 +28,7 @@ import urllib.error
 import urllib.request
 
 from . import APP_VERSION, fsutil
+from . import platform as platform_layer
 from .platform import update_platform as _current_platform
 
 REPO = 'MoyerZhang-Claude/link-downloader'
@@ -36,6 +37,38 @@ RELEASES_PAGE = f'https://github.com/{REPO}/releases/latest'
 # 只有完整的文件地址能打开；刚发布的几分钟里可能还没有新版本
 MIRROR = 'https://dl.moyerzhang.com/'
 _API = f'https://api.github.com/repos/{REPO}/releases/latest'
+_REPO_RE = re.compile(r'^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$')
+
+
+def _valid_repo(value):
+    value = value.strip() if isinstance(value, str) else ''
+    return value if _REPO_RE.fullmatch(value) else ''
+
+
+def _packaged_repo():
+    """Linux 打包时由 tools/build_linux.py 写入的当前仓库（GitHub owner/repo）。"""
+    try:
+        path = os.path.join(platform_layer.bundle_root(), 'update_repo.txt')
+        with open(path, encoding='utf-8') as f:
+            return _valid_repo(f.read())
+    except OSError:
+        return ''
+
+
+def repo_for(platform):
+    """检查更新使用哪个 GitHub 仓库。
+
+    Windows / Android 保持上游官方仓库；Linux 移植版发布在自己的仓库时，打包脚本会把
+    GITHUB_REPOSITORY（或 git origin）写进 update_repo.txt，也可用 LD_UPDATE_REPO 临时覆盖。
+    """
+    if platform == 'linux':
+        return _valid_repo(os.environ.get('LD_UPDATE_REPO')) or _packaged_repo() or REPO
+    return REPO
+
+
+def _api_for(platform):
+    repo = repo_for(platform)
+    return _API if repo == REPO else f'https://api.github.com/repos/{repo}/releases/latest'
 
 _ASSET = {
     'windows': re.compile(r'^LinkDownloader-(\d+(?:\.\d+)*)-windows(?:-setup\.exe|\.zip)$'),
@@ -138,15 +171,18 @@ def parse_release(data, platform, current=APP_VERSION):
         return ''
     digest = asset.get('digest') or ''
     body = data.get('body') or ''
+    repo = repo_for(platform)
+    page = data.get('html_url') or (RELEASES_PAGE if repo == REPO else f'https://github.com/{repo}/releases/latest')
+    mirror = MIRROR if repo == REPO else ''         # 自建仓库没有上游的 R2 镜像域名
     zip_name = f'LinkDownloader-{best}-windows.zip'
     zip_digest = digests.get(zip_name, '') if platform == 'windows' else ''
-    return {'version': best, 'page': data.get('html_url') or RELEASES_PAGE,
+    return {'version': best, 'page': page,
             'download': asset.get('browser_download_url') or '', 'notes': body[:4000],
             'sections': parse_notes(body, platform), 'published': data.get('published_at') or '',
             'size': int(asset.get('size') or 0), 'digest': sha256(digest),
-            'name': asset['name'], 'mirror': MIRROR + asset['name'],
+            'name': asset['name'], 'mirror': (mirror + asset['name']) if mirror else '',
             'zip_digest': sha256(zip_digest),
-            'mirror_zip': MIRROR + zip_name if platform == 'windows' and zip_name in digests else ''}
+            'mirror_zip': (mirror + zip_name) if mirror and platform == 'windows' and zip_name in digests else ''}
 
 
 def _opener(proxy=''):
@@ -158,8 +194,8 @@ def _opener(proxy=''):
 
 def check(platform, current=APP_VERSION, timeout=10, proxy=''):
     """联网检查。有新版返回 dict（见 parse_release），没有返回 None；网络错误会抛异常，调用方自己决定要不要提示。"""
-    req = urllib.request.Request(_API, headers={'User-Agent': 'LinkDownloader-update-check',
-                                                'Accept': 'application/vnd.github+json'})
+    req = urllib.request.Request(_api_for(platform), headers={'User-Agent': 'LinkDownloader-update-check',
+                                                              'Accept': 'application/vnd.github+json'})
     with _opener(proxy).open(req, timeout=timeout) as r:
         data = json.load(r)
     return parse_release(data, platform, current)
