@@ -6,6 +6,7 @@ from PySide6.QtCore import QObject, Qt, Signal
 from PySide6.QtGui import QColor, QImage, QPainter, QPixmap
 from PySide6.QtWidgets import QDialog, QHBoxLayout, QLabel, QPushButton, QVBoxLayout
 
+from . import platform as platform_layer
 from . import bilibili
 from .theme import P
 
@@ -69,7 +70,9 @@ class BiliLoginDialog(QDialog):
         self.status_label = QLabel('')
         self.status_label.setAlignment(Qt.AlignCenter)
         v.addWidget(self.status_label)
-        note = QLabel(r'登录信息只保存在本机（%APPDATA%\VideoDownloader），仅用于解析 B站 视频。')
+        note_text = (r'登录信息只保存在本机（%APPDATA%\VideoDownloader），仅用于解析 B站 视频。'
+                     if platform_layer.IS_WINDOWS else '登录信息只保存在本机（用户数据文件夹），仅用于解析 B站 视频。')
+        note = QLabel(note_text)
         note.setWordWrap(True)
         note.setObjectName('hint')
         v.addWidget(note)

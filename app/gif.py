@@ -8,6 +8,7 @@ import json
 import os
 import subprocess
 from . import render_files
+from . import platform as platform_layer
 
 from .proc_job import run_ffmpeg
 
@@ -16,7 +17,6 @@ MAX_FPS = 25           # GIF 的帧间隔以 1/100 秒计，间隔太短时各�
 MIN_FPS = 10
 MIN_SIDE = 100         # 短边最小缩到这么大
 TRIES = 8
-_NO_WINDOW = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
 
 
 def first_try(w, h, fps, duration, limit):
@@ -51,9 +51,11 @@ def note(w, h, fps, gw, gh, gif_fps):
 
 
 def _probe(ffmpeg, src):
-    out = subprocess.run([os.path.join(os.path.dirname(ffmpeg), 'ffprobe.exe'), '-v', 'error', '-select_streams', 'v:0', '-show_entries',
+    sibling = os.path.join(os.path.dirname(ffmpeg), platform_layer.binary_name('ffprobe')) if ffmpeg else ''
+    ffprobe = sibling if sibling and os.path.isfile(sibling) else platform_layer.ffprobe_path()
+    out = subprocess.run([ffprobe, '-v', 'error', '-select_streams', 'v:0', '-show_entries',
                           'stream=width,height,avg_frame_rate:format=duration', '-of', 'json', src],
-                         capture_output=True, creationflags=_NO_WINDOW, timeout=60).stdout
+                         capture_output=True, timeout=60, **platform_layer.no_window_kwargs()).stdout
     d = json.loads(out)
     s = d['streams'][0]
     a, _, b = str(s.get('avg_frame_rate') or '0/1').partition('/')

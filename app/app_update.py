@@ -28,6 +28,7 @@ import urllib.error
 import urllib.request
 
 from . import APP_VERSION, fsutil
+from .platform import update_platform as _current_platform
 
 REPO = 'MoyerZhang-Claude/link-downloader'
 RELEASES_PAGE = f'https://github.com/{REPO}/releases/latest'
@@ -39,8 +40,15 @@ _API = f'https://api.github.com/repos/{REPO}/releases/latest'
 _ASSET = {
     'windows': re.compile(r'^LinkDownloader-(\d+(?:\.\d+)*)-windows(?:-setup\.exe|\.zip)$'),
     'android': re.compile(r'^LinkDownloader-(\d+(?:\.\d+)*)-android\.apk$'),
+    'linux': re.compile(r'^LinkDownloader-(\d+(?:\.\d+)*)-linux-x86_64\.(?:tar\.gz|zip)$'),
 }
 _PLATFORM_TAGS = {'windows': ('电脑版', 'Windows', 'PC', '桌面版'), 'android': ('安卓版', 'Android', '手机版')}
+# Linux 桌面版沿用电脑版条目标记（发布说明里的 [电脑版] 也适用于 Linux）
+_TAG_PLATFORM = {'windows': 'windows', 'android': 'android', 'linux': 'windows'}
+
+
+def current_platform():
+    return _current_platform()
 GROUPS = ('新功能', '改进', '修复')
 
 
@@ -58,8 +66,9 @@ def parse_notes(body, platform):
         end = next((i for i in range(start + 1, len(lines)) if re.match(r'##\s+\S', lines[i].strip())
                     and not lines[i].strip().startswith('###')), len(lines))
         lines = lines[start + 1:end]
-    mine = _PLATFORM_TAGS.get(platform, ())
-    others = [t for p, tags in _PLATFORM_TAGS.items() if p != platform for t in tags]
+    tag_platform = _TAG_PLATFORM.get(platform, platform)
+    mine = _PLATFORM_TAGS.get(tag_platform, ())
+    others = [t for p, tags in _PLATFORM_TAGS.items() if p != tag_platform for t in tags]
     groups, plain = [], []
     cur = None
     skipping = False

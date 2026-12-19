@@ -2,15 +2,15 @@
 
 yt-dlp 从 2025.11 起解 YouTube 的验证要靠外部 JS 运行时（推荐 Deno）。普通用户的电脑上既没有 Deno 也没有 Node.js，
 YouTube 就会少清晰度或者直接失败。Deno 约 40 MB（解压后 110 MB），所以第一次解析 YouTube 时才下载一次：
-从 Deno 官方 GitHub Releases 下载 Windows 版 zip，用 GitHub API 给出的 sha256（asset.digest）核对后，
-解压到 %APPDATA%\\VideoDownloader\\runtime\\deno.exe；之后每周检查一次新版本。
+从 Deno 官方 GitHub Releases 下载对应系统（Windows / Linux / macOS）的 zip，用 GitHub API 给出的 sha256
+（asset.digest）核对后，解压到数据目录 runtime/deno(.exe)；之后每周检查一次新版本。
 启动后第一次使用前还会核对 deno.exe 的哈希（数据目录用户可写，文件被换掉就删除重下，不运行来路不明的程序）。
 """
 import logging
 import hashlib
 import json
 import os
-import platform
+import platform as _platform
 import re
 import threading
 import time
@@ -19,9 +19,10 @@ import zipfile
 
 from . import fsutil
 from .config import DATA
+from .platform import IS_LINUX, IS_MACOS, IS_WINDOWS, binary_name
 
 RUNTIME_DIR = os.path.join(DATA, 'runtime')
-DENO = os.path.join(RUNTIME_DIR, 'deno.exe')
+DENO = os.path.join(RUNTIME_DIR, binary_name('deno'))
 META = os.path.join(RUNTIME_DIR, 'runtime.json')
 CHECK_EVERY = 7 * 86400
 
@@ -41,14 +42,33 @@ def _log(level, msg):
             logging.getLogger(__name__).info('记录运行环境更新消息失败：%s', type(fallback).__name__)
 
 
+def _arch():
+    machine = _platform.machine().upper()
+    if machine in ('ARM64', 'AARCH64', 'ARM64E'):
+        return 'aarch64'
+    if machine in ('AMD64', 'X86_64', 'X64'):
+        return 'x86_64'
+    return ''
+
+
 def _asset_name():
-    arch = 'aarch64' if platform.machine().upper() in ('ARM64', 'AARCH64') else 'x86_64'
-    return f'deno-{arch}-pc-windows-msvc.zip'
+    arch = _arch()
+    if IS_WINDOWS:
+        return f'deno-{arch}-pc-windows-msvc.zip'
+    if IS_MACOS:
+        return f'deno-{arch}-apple-darwin.zip'
+    if IS_LINUX:
+        return f'deno-{arch}-unknown-linux-gnu.zip'
+    return ''
+
+
+def _zip_member():
+    return binary_name('deno')
 
 
 def supported():
-    """只有 Windows 电脑版需要（安卓版用系统 WebView 的 V8）。"""
-    return os.name == 'nt' and platform.machine().upper() in ('AMD64', 'X86_64', 'ARM64', 'AARCH64')
+    """电脑版需要外部 JS 运行时（安卓版用系统 WebView 的 V8）。"""
+    return bool(_arch()) and (IS_WINDOWS or IS_LINUX or IS_MACOS)
 
 
 def _opener(proxy=''):
@@ -93,7 +113,7 @@ def deno_path():
         except OSError:
             ok = False
         if not ok:
-            _log('warning', 'YouTube 组件（deno.exe）和安装时的校验值对不上，已删除，下次解析 YouTube 时重新下载')
+            _log('warning', 'YouTube 组件（Deno）和安装时的校验值对不上，已删除，下次解析 YouTube 时重新下载')
             try:
                 os.remove(DENO)
             except OSError:
@@ -149,10 +169,19 @@ def install(progress=None, proxy=''):
         if h.hexdigest().lower() != sha:
             raise RuntimeError('下载的 YouTube 组件校验不通过（可能下载不完整），请重试')
         tmp_exe = DENO + '.new'
-        with zipfile.ZipFile(part) as z, z.open('deno.exe') as src, open(tmp_exe, 'wb') as dst:
-            while chunk := src.read(1024 * 1024):
-                dst.write(chunk)
+        member = _zip_member()
+        with zipfile.ZipFile(part) as z:
+            names = z.namelist()
+            if member not in names:
+                # 不同平台的压缩包成员名不同（deno / deno.exe），按可执行文件名兜底匹配。
+                names_ok = {member, 'deno', 'deno.exe'}
+                member = next((n for n in names if os.path.basename(n) in names_ok), member)
+            with z.open(member) as src, open(tmp_exe, 'wb') as dst:
+                while chunk := src.read(1024 * 1024):
+                    dst.write(chunk)
         exe_sha = fsutil.sha256(tmp_exe)
+        if not IS_WINDOWS:
+            os.chmod(tmp_exe, 0o755)
         os.replace(tmp_exe, DENO)           # 正在被使用时会失败：下次再装
     finally:
         for p in (part, DENO + '.new'):

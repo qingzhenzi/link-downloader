@@ -24,6 +24,7 @@ from PySide6.QtGui import QColor, QDesktopServices, QPainter
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QProgressBar, QPushButton, QSizePolicy, QVBoxLayout, QWidget
 
 from . import APP_NAME, APP_VERSION, app_update, icons, proc_job, ui
+from . import platform as platform_layer
 from .config import DATA, ROOT
 from .theme import c
 
@@ -67,11 +68,12 @@ def rich(text):
 
 def installed_copy():
     """是不是用安装包装的（程序文件夹里有卸载程序）：只有这种才能用新的安装包直接升级。"""
-    return bool(getattr(sys, 'frozen', False)) and os.path.exists(os.path.join(ROOT, 'unins000.exe'))
+    return (platform_layer.IS_WINDOWS and bool(getattr(sys, 'frozen', False))
+            and os.path.exists(os.path.join(ROOT, 'unins000.exe')))
 
 
 def can_install(rel):
-    return bool(installed_copy() and rel.get('digest') and rel.get('download')
+    return bool(platform_layer.IS_WINDOWS and installed_copy() and rel.get('digest') and rel.get('download')
                 and (rel.get('name') or '').endswith('-setup.exe'))
 
 
@@ -94,10 +96,13 @@ def run_installer(path):
     """启动安装程序（它不跟着软件一起退出）。/SILENT：不用再点一遍「下一步」，只显示安装进度，装完自动打开新版。"""
     with proc_job.detached():
         try:
-            subprocess.Popen([path, '/SILENT', '/NORESTART'], close_fds=True,
-                             creationflags=getattr(subprocess, 'CREATE_NEW_PROCESS_GROUP', 0))
+            if platform_layer.IS_WINDOWS:
+                subprocess.Popen([path, '/SILENT', '/NORESTART'], close_fds=True,
+                                 creationflags=getattr(subprocess, 'CREATE_NEW_PROCESS_GROUP', 0))
+            else:
+                subprocess.Popen([path], close_fds=True, start_new_session=True)
         except OSError:
-            os.startfile(path, 'open', '/SILENT /NORESTART')
+            platform_layer.open_path(path)
 
 
 class UpdateHint(ui._HoverButton):

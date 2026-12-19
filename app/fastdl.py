@@ -15,7 +15,6 @@ import hashlib
 import json
 import os
 import re
-import sys
 import queue
 import weakref
 import threading
@@ -26,6 +25,7 @@ from contextlib import suppress
 from urllib.parse import urlsplit
 
 from . import fsutil
+from . import platform as platform_layer
 
 KB = 1024
 MB = 1024 * KB
@@ -341,7 +341,7 @@ class _Slow(Exception):
 def _set_sparse(f):
     """把文件标成「稀疏」：先撑到完整大小、再往后面写时，不用把中间全填上零（不然大文件一开始要等很久，机械硬盘尤其明显）。
     返回能不能随便往后写。手机（Linux）的文件系统本来就这样；Windows 只有 NTFS 行，U 盘、移动硬盘常用的 exFAT 不行。"""
-    if sys.platform != 'win32':
+    if not platform_layer.IS_WINDOWS:
         return True
     import ctypes
     import msvcrt

@@ -3,6 +3,7 @@
 B站登录、网站 Cookie 这类能直接当成账号用的东西不落明文：
 - Windows：用系统的 DPAPI 加密，只有当前 Windows 用户能解开（和谷歌云盘令牌、网盘账号同一种做法）。
 - 安卓：android_bridge 启动时用 set_backend() 装上 Kotlin 端的加解密（密钥在 Android Keystore 里，导不出来）。
+- Linux：app/platform/secrets.py 用系统 openssl 做 AES-256-CBC + HMAC-SHA256，密钥保存在数据目录的 .secret.key（0600）。
 文件格式：4 字节标记 + 密文。读出来只放在内存里，不写临时文件。
 """
 import ctypes
@@ -12,6 +13,7 @@ import os
 import threading
 
 from . import fsutil
+from .platform import IS_WINDOWS, IS_LINUX, linux_secrets
 
 MAGIC = b'VDS1'             # 加密的
 MAGIC_PLAIN = b'VDS0'       # 这个平台没有可用的加密（只在开发环境里出现）
@@ -33,7 +35,7 @@ class _Blob(ctypes.Structure):
 
 def dpapi(data, protect):
     """原始的 DPAPI 加解密（谷歌云盘令牌直接用它，文件格式保持不变）。不是 Windows 时原样返回。"""
-    if os.name != 'nt':
+    if not IS_WINDOWS:
         return data
     crypt32, kernel32 = ctypes.windll.crypt32, ctypes.windll.kernel32
     buf = ctypes.create_string_buffer(data, len(data))
@@ -48,15 +50,17 @@ def dpapi(data, protect):
 
 
 def available():
-    """这台设备能不能真的加密（安卓装了 Keystore 后端，或者是 Windows）"""
-    return bool(_backend) or os.name == 'nt'
+    """这台设备能不能真的加密（安卓 Keystore、Windows DPAPI、Linux 的本地加密后端）"""
+    return bool(_backend) or IS_WINDOWS or (IS_LINUX and linux_secrets.available())
 
 
 def protect(data):
     if _backend:
         return MAGIC + _backend[0](data)
-    if os.name == 'nt':
+    if IS_WINDOWS:
         return MAGIC + dpapi(data, True)
+    if IS_LINUX and linux_secrets.available():
+        return MAGIC + linux_secrets.protect(data)
     return MAGIC_PLAIN + data
 
 
@@ -68,8 +72,10 @@ def unprotect(blob):
         raise ValueError('不是加密的登录信息文件')
     if _backend:
         return _backend[1](body)
-    if os.name == 'nt':
+    if IS_WINDOWS:
         return dpapi(body, False)
+    if IS_LINUX and linux_secrets.available():
+        return linux_secrets.unprotect(body)
     raise OSError('这台设备解不开这个文件')
 
 

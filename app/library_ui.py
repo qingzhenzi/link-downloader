@@ -17,24 +17,24 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import QGridLayout, QLabel, QSizePolicy, QWidget
 
 from . import details, icons, ui
-from .config import DATA, ffmpeg_dir
+from .config import DATA
+from . import platform as platform_layer
 from .theme import c
 from .widgets import compose_thumb
 
-_NO_WINDOW = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
 _IMAGES = ('.jpg', '.jpeg', '.png', '.webp', '.gif', '.avif', '.bmp')
 
 
 def probe(path):
     """从文件里读分辨率、编码、时长……（details.rows 的 media）。图文文件夹、读不出来的返回空的。"""
-    ff = os.path.join(ffmpeg_dir() or '', 'ffprobe.exe')
+    ff = platform_layer.ffprobe_path()
     if not os.path.isfile(path or '') or not os.path.isfile(ff) or os.path.splitext(path)[1].lower() in _IMAGES[:4]:
         return {}
     try:
         got = json.loads(subprocess.run([ff, '-v', 'error', '-show_entries',
                                          'stream=codec_type,codec_name,width,height,avg_frame_rate,color_transfer:'
                                          'stream_disposition=attached_pic:stream_side_data=side_data_type:format=duration,bit_rate',
-                                         '-of', 'json', path], capture_output=True, timeout=30, creationflags=_NO_WINDOW).stdout or b'{}')
+                                         '-of', 'json', path], capture_output=True, timeout=30, **platform_layer.no_window_kwargs()).stdout or b'{}')
     except (OSError, ValueError, subprocess.SubprocessError):
         return {}
     num = lambda v: float(v) if str(v).replace('.', '', 1).isdigit() else 0        # noqa: E731
@@ -125,7 +125,7 @@ class LibraryCovers(QObject):
 
     @staticmethod
     def _from_video(path, meta):
-        ff = os.path.join(ffmpeg_dir() or '', 'ffmpeg.exe')
+        ff = platform_layer.ffmpeg_path()
         if not os.path.isfile(ff):
             return None
         at = min(10.0, (meta.get('dur') or 0) * 0.1)
@@ -134,7 +134,7 @@ class LibraryCovers(QObject):
                      ['-i', path, '-map', '0:V:0', '-frames:v', '1', '-vf', 'scale=-2:720']):
             try:
                 out = subprocess.run([ff, '-nostdin', '-v', 'error', *args, '-f', 'image2pipe', '-c:v', 'mjpeg', '-q:v', '3',
-                                      '-strict', 'unofficial', '-'], capture_output=True, timeout=30, creationflags=_NO_WINDOW).stdout
+                                      '-strict', 'unofficial', '-'], capture_output=True, timeout=30, **platform_layer.no_window_kwargs()).stdout
             except (OSError, subprocess.SubprocessError):
                 return None
             img = QImage.fromData(out) if out else QImage()
@@ -213,7 +213,7 @@ class VideoCard(QWidget):
     def mouseReleaseEvent(self, e):
         if e.button() == Qt.LeftButton and self._on_cover(e.position()):
             if self.exists and os.path.exists(self.rec['filepath']):
-                os.startfile(self.rec['filepath'])
+                platform_layer.open_path(self.rec['filepath'])
             else:
                 self.win.notify('文件已不在原来的位置（被移动或删除了），可以右键「重新解析」再下一次', 'error')
 

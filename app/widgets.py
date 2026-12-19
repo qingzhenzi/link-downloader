@@ -302,9 +302,13 @@ def cover_url(info):
     return url
 
 
-def safe_filename(name, limit=80):
+def safe_filename(name, limit=80, max_bytes=200):
     name = re.sub(r'[\\/:*?"<>|\r\n\t]+', ' ', name or '').strip().strip('.')
-    return (name[:limit].rstrip() or 'cover')
+    out = name[:limit].rstrip()
+    # Linux 常见文件系统（ext4/btrfs/xfs）单个文件名最多 255 字节；中文一个字 3 字节，按 UTF-8 字节数再截一次。
+    while out and len(out.encode('utf-8')) > max_bytes:
+        out = out[:-1]
+    return out.rstrip(' .') or 'cover'
 
 
 def save_cover_bytes(data, out_dir, title):

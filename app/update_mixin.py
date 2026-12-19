@@ -8,6 +8,7 @@ import threading
 import time
 from PySide6.QtWidgets import QSystemTrayIcon
 from . import APP_VERSION, core, core_update, proc_job, runtime_update, ui
+from . import platform as platform_layer
 
 log = logging.getLogger('app')
 
@@ -96,11 +97,11 @@ class UpdateMixin:
                 if getattr(sys, 'frozen', False):
                     core_update.update_frozen(channel=channel)
                 else:
-                    cmd = [sys.executable.replace('pythonw.exe', 'python.exe'), '-m', 'pip', 'install', '-U',
+                    cmd = [sys.executable if not platform_layer.IS_WINDOWS else sys.executable.replace('pythonw.exe', 'python.exe'), '-m', 'pip', 'install', '-U',
                            '--disable-pip-version-check', *(['--pre'] if channel == 'nightly' else []),
                            'yt-dlp[default,curl-cffi]']
                     r = subprocess.run(cmd, capture_output=True, text=True, errors='replace', timeout=600,
-                                       creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+                                       **platform_layer.no_window_kwargs())
                     if r.returncode != 0:
                         raise RuntimeError((r.stdout + r.stderr)[-400:])
                 self.bridge.core_retry.emit('')
@@ -174,7 +175,7 @@ class UpdateMixin:
             if clean:
                 update_ui.clean_downloads()
             try:
-                rel = app_update.check('windows', proxy=proxy)
+                rel = app_update.check(app_update.current_platform(), proxy=proxy)
             except Exception as e:  # noqa: BLE001
                 self.bridge.log.emit('info', f'检查软件新版本失败：{e}')
                 return

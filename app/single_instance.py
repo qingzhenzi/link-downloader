@@ -1,37 +1,54 @@
-"""Windows 单实例锁及唤醒通知；进程退出后由系统自动释放。"""
-import ctypes
+"""单实例锁及唤醒通知；进程退出后由系统自动释放。
+
+Windows 用命名 Mutex + Event；Linux/macOS 用数据目录里的 flock 文件 + 唤醒标记文件。
+锁跟着数据目录走：同一份数据只能开一个软件，不同数据目录可以同时运行。
+"""
 import hashlib
 import os
-import sys
-from ctypes import wintypes
+
+from .platform import IS_WINDOWS, data_root
 
 
 def default_name():
     """锁的名字跟着数据目录走：同一份数据只能开一个软件。
-    数据目录是系统默认的 %APPDATA%/VideoDownloader 时用固定的名字（和旧版本互相认得出）；
-    用环境变量把 APPDATA 指到别处（便携使用、测试）时是另一份数据，可以和正常那份同时开。"""
-    from .config import DATA
+    数据目录是系统默认目录时用固定的名字（和旧版本互相认得出）；
+    用环境变量指到别处（便携使用、测试）时是另一份数据，可以和正常那份同时开。"""
     base = 'VideoDownloader.App'
-    if sys.platform != 'win32':
-        return base
+    if not IS_WINDOWS:
+        return base + '.' + hashlib.sha1(os.path.abspath(data_root()).encode('utf-8')).hexdigest()[:12]
+    import ctypes
+    from ctypes import wintypes
+
     try:
         buf = ctypes.create_unicode_buffer(wintypes.MAX_PATH)
         ctypes.windll.shell32.SHGetFolderPathW(None, 0x001a, None, 0, buf)       # CSIDL_APPDATA
         standard = os.path.join(buf.value, 'VideoDownloader')
     except Exception:  # noqa: BLE001
         return base
-    if not buf.value or os.path.normcase(os.path.abspath(DATA)) == os.path.normcase(os.path.abspath(standard)):
+    if not buf.value or os.path.normcase(os.path.abspath(data_root())) == os.path.normcase(os.path.abspath(standard)):
         return base
-    return base + '.' + hashlib.sha1(os.path.normcase(os.path.abspath(DATA)).encode('utf-8')).hexdigest()[:12]
+    return base + '.' + hashlib.sha1(os.path.normcase(os.path.abspath(data_root())).encode('utf-8')).hexdigest()[:12]
 
 
 class SingleInstance:
     def __init__(self, name=None):
-        name = name or default_name()
+        self._name = name or default_name()
         self._mutex = self._event = None
+        self._file = None
+        self._path = ''
+        self._signal = ''
         self.primary = True
-        if sys.platform != 'win32':
-            return
+        if IS_WINDOWS:
+            self._init_windows()
+        else:
+            self._init_posix()
+
+    # ---------------------------------------------------------------- Windows
+    def _init_windows(self):
+        import ctypes
+        from ctypes import wintypes
+
+        name = self._name
         self._kernel = ctypes.WinDLL('kernel32', use_last_error=True)
         for name_, args, result in (
             ('CreateMutexW', [wintypes.LPVOID, wintypes.BOOL, wintypes.LPCWSTR], wintypes.HANDLE),
@@ -63,8 +80,52 @@ class SingleInstance:
             self.close()
             raise
 
+    # ---------------------------------------------------------------- Linux / macOS
+    def _init_posix(self):
+        import fcntl
+
+        folder = data_root()
+        os.makedirs(folder, exist_ok=True)
+        self._path = os.path.join(folder, '.single-instance.lock')
+        self._signal = os.path.join(folder, '.single-instance.activate')
+        try:
+            fd = os.open(self._path, os.O_RDWR | os.O_CREAT, 0o600)
+        except OSError:
+            self.primary = True
+            return
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            self._file = fd
+            self.primary = True
+            try:
+                os.ftruncate(fd, 0)
+                os.write(fd, str(os.getpid()).encode('ascii'))
+            except OSError:
+                pass
+        except BlockingIOError:
+            os.close(fd)
+            self.primary = False
+            try:
+                with open(self._signal, 'w', encoding='utf-8') as f:
+                    f.write(str(os.getpid()))
+            except OSError:
+                pass
+        except OSError:
+            os.close(fd)
+            self.primary = True
+
     def activation_requested(self):
-        return bool(self._event and self._kernel.WaitForSingleObject(self._event, 0) == 0)
+        if IS_WINDOWS:
+            return bool(self._event and self._kernel.WaitForSingleObject(self._event, 0) == 0)
+        if not self._signal:
+            return False
+        if os.path.exists(self._signal):
+            try:
+                os.remove(self._signal)
+            except OSError:
+                pass
+            return True
+        return False
 
     def close(self):
         if self._mutex:
@@ -75,3 +136,14 @@ class SingleInstance:
         if self._event:
             self._kernel.CloseHandle(self._event)
             self._event = None
+        if self._file is not None:
+            try:
+                import fcntl
+                fcntl.flock(self._file, fcntl.LOCK_UN)
+            except OSError:
+                pass
+            try:
+                os.close(self._file)
+            except OSError:
+                pass
+            self._file = None

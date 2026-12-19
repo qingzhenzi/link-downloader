@@ -145,7 +145,7 @@ class LogTrap(logging.Handler):
 
 
 # 没有屏幕时 Qt 自己会说的几句，和软件无关：没有系统字体、不能把窗口提到最前面之类
-QT_FINE = re.compile(r'Cannot find font directory|Qt no longer ships fonts|FT_New_Face failed|This plugin does not support')
+QT_FINE = re.compile(r'Cannot find font directory|Qt no longer ships fonts|FT_New_Face failed|This plugin does not support|No such signal QPlatformNativeInterface::systemTrayWindowChanged')
 
 
 def _qt_message(kind, _ctx, text):
@@ -277,6 +277,8 @@ def fake_download(*_a, **_k):
 
 def guard():
     """要换掉的：[(对象, 属性, 换成什么)]"""
+    if not hasattr(os, 'startfile'):
+        os.startfile = lambda *_a, **_k: None       # Linux 没有 os.startfile，测试里仍按平台语义记录打开操作
     net = deny('想连网', lambda *a, **k: a[-1] if a else k)
     out = [
         # 网络：本机地址也拦（系统代理就在本机，连它等于上网了）。curl 不走 Python 的 socket，start() 里让它装作没装
@@ -327,6 +329,18 @@ def guard():
     with contextlib.suppress(ImportError):
         import winsound
         out.append((winsound, 'MessageBeep', opened('beep')))
+    if sys.platform != 'win32':
+        # Linux 登录信息加密走 openssl 命令；界面测试不真正启动子进程，用内存里的可逆变换代替
+        with contextlib.suppress(ImportError):
+            from app.platform import linux_secrets
+
+            def fake_openssl(args, data):
+                if args and args[0] == 'enc' and '-d' not in args:
+                    return b'TEST' + data
+                if args and args[0] == 'enc' and '-d' in args:
+                    return data[4:]
+                return data
+            out.append((linux_secrets, '_openssl_run', fake_openssl))
     return out
 
 

@@ -9,6 +9,7 @@ import threading
 from dataclasses import asdict, dataclass, field, fields
 
 from . import secure_store, fsutil
+from .platform import paths as platform_paths
 
 _PRIVATE = ('proxy', 'yt_api_key')
 
@@ -83,22 +84,19 @@ def read_json(path, kind):
 
 
 def app_root():
-    """程序所在目录：源码运行时为项目根目录，打包后为 exe 所在目录。只放程序文件（ffmpeg、网盘引擎等），不写数据。"""
-    if getattr(sys, 'frozen', False):
-        return os.path.dirname(sys.executable)
-    return os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    """程序所在目录：源码运行时为项目根目录，打包后为可执行文件所在目录。只放程序文件，不写数据。"""
+    return platform_paths.app_root()
 
 
 def data_root():
-    """用户数据目录 %APPDATA%\\VideoDownloader：设置、下载历史、未完成的任务、网站登录信息、头像、日志、内核更新。
-    装在 Program Files 里也能写；卸载 / 升级软件不会丢。B站登录和网盘账号本来就在这里。"""
-    return os.path.join(os.environ.get('APPDATA') or os.path.expanduser('~'), 'VideoDownloader')
+    """用户数据目录（Windows：%APPDATA%\\VideoDownloader；Linux：XDG_DATA_HOME/VideoDownloader）。"""
+    return platform_paths.data_root()
 
 
 ROOT = app_root()
 DATA = data_root()
 CONFIG_PATH = os.path.join(DATA, 'config.json')
-DEFAULT_DOWNLOAD_DIR = os.path.join(os.path.expanduser('~'), 'Downloads', '链接解析下载器')
+DEFAULT_DOWNLOAD_DIR = platform_paths.default_download_dir()
 
 # 2.1 之前这些数据放在程序文件夹里
 LEGACY_ITEMS = ('config.json', 'history.db', 'history.db-wal', 'history.db-shm', 'tasks.json', 'cookies', 'avatar')
@@ -360,7 +358,4 @@ class Settings:
 
 
 def ffmpeg_dir():
-    for d in (os.path.join(ROOT, 'ffmpeg'), os.path.join(getattr(sys, '_MEIPASS', ROOT), 'ffmpeg')):
-        if os.path.isfile(os.path.join(d, 'ffmpeg.exe')):
-            return d
-    return None
+    return platform_paths.ffmpeg_dir() or None

@@ -1503,7 +1503,7 @@ class WindowTest(kit.Smoke):
                     kit.look(WIN, 'sidebar')
         WIN._open_recent(old.here)
         WIN._open_recent(old.gone)
-        self.assertTrue(any(o[0] == 'startfile' for o in kit.OPENED))
+        self.assertTrue(any(o[0] in ('startfile', 'openUrl') for o in kit.OPENED))
         for rec in old.parses.values():
             WIN._reparse_record(rec)
             kit.spin(least=10)
@@ -1516,7 +1516,10 @@ class WindowTest(kit.Smoke):
         self.assertEqual(WIN.side_width(), WIN.SIDE_W)
 
     def test_title_bar(self):
-        """右上角画出来的最小化、最大化按钮（关闭在 QuitTest 里点）"""
+        """右上角画出来的最小化、最大化按钮（关闭在 QuitTest 里点）；Linux 用系统标题栏"""
+        if not WIN.frameless.enabled:
+            self.assertIsNone(WIN.frameless.buttons)
+            return
         bar = WIN.frameless.buttons
         for b in (bar.bmin, bar.bmax, bar.bclose):
             kit.hover(b)

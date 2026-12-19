@@ -5,17 +5,17 @@ WM_NCHITTEST 里告诉系统：顶部 TITLE_H 高度内的空白处是「标题�
 """
 import ctypes
 import ctypes.wintypes as wt
-import sys
 
 from PySide6.QtCore import QEvent, QObject, QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QPainter, QPen
 from PySide6.QtWidgets import QAbstractButton, QAbstractSpinBox, QComboBox, QHBoxLayout, QLineEdit, QWidget
 
+from . import platform as platform_layer
 from .theme import c
 
 TITLE_H = 36            # 顶部可以拖动窗口的高度（逻辑像素）：和 Claude 桌面 App 主窗口的标题栏一样高
 BTN_W = 46
-CAPTION_W = BTN_W * 3   # 右上角三个窗口按钮占的宽度：放在标题栏这一行的页面按钮要让开这一段
+CAPTION_W = BTN_W * 3 if platform_layer.IS_WINDOWS else 0   # 只有 Windows 自绘标题栏才需要让开窗口按钮
 
 WM_NCCALCSIZE, WM_NCHITTEST = 0x0083, 0x0084
 WM_POWERBROADCAST, PBT_APMRESUMESUSPEND, PBT_APMRESUMEAUTOMATIC = 0x0218, 0x0007, 0x0012
@@ -131,7 +131,7 @@ class Frameless(QObject):
     def __init__(self, win):
         super().__init__(win)
         self.win = win
-        self.enabled = sys.platform == 'win32'
+        self.enabled = platform_layer.IS_WINDOWS
         self.buttons = None
         self.on_resume = None       # 电脑从睡眠 / 休眠中醒来时调用（WM_POWERBROADCAST，顺便在这里接）
         if not self.enabled:

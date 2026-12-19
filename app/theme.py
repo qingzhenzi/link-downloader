@@ -102,7 +102,10 @@ STATUS_ROLE = {'running': 'brand', 'merging': 'info', 'done': 'ok', 'exists': 'o
 # Claude 的「周一快乐，Moyer」就是中文黑体 + 英文衬线。
 SERIF = 'VDSerif'
 LATIN = 'VDSans'
-SANS = 'Microsoft YaHei UI'
+from .platform import IS_WINDOWS
+
+DEFAULT_CJK = 'Microsoft YaHei UI' if IS_WINDOWS else 'Noto Sans CJK SC'
+SANS = DEFAULT_CJK
 
 # 字体设置（设置 → 字体）：整体字号、侧边栏字号（在整体的基础上再调）、自选字体。启动时由 set_font_prefs 设好，改了要重启。
 FONT = {'scale': 1.0, 'side': 1.0, 'latin': '', 'cjk': '', 'serif': ''}
@@ -196,7 +199,7 @@ def load_fonts():
     if 'VDSerif' not in fams:
         SERIF = 'Georgia'
     if 'VDSans' not in fams:
-        LATIN = 'Segoe UI'
+        LATIN = 'Segoe UI' if IS_WINDOWS else 'DejaVu Sans'
     # 设置里选了电脑上装的字体（比如自己装的 Anthropic Sans）：装了才用，卸掉了就退回默认
     global SANS
     installed = set(QFontDatabase.families())
@@ -206,6 +209,9 @@ def load_fonts():
         SERIF = FONT['serif']
     if FONT['cjk'] in installed:
         SANS = FONT['cjk']
+    elif SANS not in installed:
+        SANS = next((n for n in ('Noto Sans CJK SC', 'Source Han Sans SC', 'WenQuanYi Micro Hei',
+                                 'Droid Sans Fallback', 'DejaVu Sans') if n in installed), SANS)
 
 
 def ui_families():
@@ -390,7 +396,7 @@ QPlainTextEdit#composer {{
 }}
 QPlainTextEdit#log {{
     background: transparent; border: none; padding: 4px; color: {p['text2']};
-    font-family: Consolas, "{SANS}"; font-size: 12px; selection-background-color: {p['selection']};
+    font-family: Consolas, "DejaVu Sans Mono", monospace, "{SANS}"; font-size: 12px; selection-background-color: {p['selection']};
 }}
 QSpinBox::up-button, QSpinBox::down-button {{ width: 0; border: none; }}
 

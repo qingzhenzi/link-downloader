@@ -6,6 +6,8 @@ import subprocess
 import tempfile
 import threading
 
+from . import platform as platform_layer
+
 PROGRESS = ['-progress', 'pipe:1', '-nostats']
 
 
@@ -89,17 +91,16 @@ def read_render(proc, duration, on_progress, should_stop):
 
 def run_ffmpeg(cmd, cwd=None, should_stop=None, *, render_path=None, duration=None, on_progress=None, flags=0):
     """字幕和 GIF 定时检查取消。弹幕版还读取进度，并确认输出已经生成。"""
-    flags |= getattr(subprocess, 'CREATE_NO_WINDOW', 0)
     if render_path is not None:
         proc = subprocess.Popen([*cmd, *PROGRESS, render_path], cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                creationflags=flags, text=True, encoding='utf-8', errors='replace')
+                                text=True, encoding='utf-8', errors='replace', **platform_layer.window_kwargs(flags))
         error = read_render(proc, duration, on_progress, should_stop)
         if proc.returncode != 0 or not os.path.exists(render_path):
             raise RuntimeError(error or f'ffmpeg 退出码 {proc.returncode}')
         return
     with tempfile.TemporaryFile() as err:
         proc = subprocess.Popen(cmd, cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=err,
-                                creationflags=flags)
+                                **platform_layer.window_kwargs(flags))
         wait_with_poll(proc.wait, 0.2, lambda: _check_stop(proc, should_stop))
         if proc.returncode:
             err.seek(0)

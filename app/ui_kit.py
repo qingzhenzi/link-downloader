@@ -1,6 +1,5 @@
 """各页面共用的小控件、图标和文件位置。"""
 import os
-import subprocess
 import sys
 import weakref
 import shiboken6
@@ -8,6 +7,7 @@ from PySide6.QtCore import QSize, Qt
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QWidget
 from . import icons, ui
 from .config import ROOT
+from . import platform as platform_layer
 from .theme import c
 
 
@@ -15,17 +15,15 @@ COLUMN = 860        # 中间内容列的最大宽度
 
 
 def reveal_in_explorer(path):
-    if path and os.path.exists(path):
-        subprocess.Popen(['explorer', '/select,', os.path.normpath(path)])
-    elif path and os.path.isdir(os.path.dirname(path)):
-        os.startfile(os.path.dirname(path))
+    return platform_layer.reveal_path(path)
 
 
 def app_icon_path():
     for base in (ROOT, getattr(sys, '_MEIPASS', ROOT)):
-        p = os.path.join(base, 'app', 'icon.ico')
-        if os.path.isfile(p):
-            return p
+        for name in ('icon.png', 'icon.ico'):
+            p = os.path.join(base, 'app', name)
+            if os.path.isfile(p):
+                return p
     return ''
 
 

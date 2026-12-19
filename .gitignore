@@ -34,6 +34,7 @@ local.properties
 *.log
 /dist/
 /build/
+/pan/bin/
 /build_single_instance/
 /ffmpeg/
 *.apk

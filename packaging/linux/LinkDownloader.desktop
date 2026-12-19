@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Link Downloader
+Name[zh_CN]=链接解析下载器
+Comment=Video and cloud link downloader
+Comment[zh_CN]=视频与网盘链接解析下载器
+Exec=sh -c "cd \"\$(dirname \"\$1\")\" && exec ./LinkDownloader \"\$@\"" sh %k
+Icon=LinkDownloader
+Terminal=false
+Categories=Network;FileTransfer;
+StartupNotify=true

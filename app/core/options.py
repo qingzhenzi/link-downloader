@@ -5,6 +5,7 @@ import shutil
 import time
 from .. import runtime_update, core
 from ..config import ROOT, ffmpeg_dir
+from ..platform import IS_WINDOWS, binary_name
 
 
 _ALREADY_RE = re.compile(r'\[download\] (.+) has already been downloaded')
@@ -69,7 +70,7 @@ def _find_js_runtimes(verify=True):
     for name in ('deno', 'node', 'bun'):
         if name in runtimes:
             continue
-        bundled = os.path.join(ROOT, 'runtime', f'{name}.exe')
+        bundled = os.path.join(ROOT, 'runtime', binary_name(name))
         if os.path.isfile(bundled):
             runtimes[name] = {'path': bundled}
         elif shutil.which(name):
@@ -142,7 +143,7 @@ def base_options(settings, logger):
         'js_runtimes': _js_runtimes(),
         'windowsfilenames': True,
     }
-    if os.name == 'nt':      # 手机上「没有权限」是真的没权限，等也没用
+    if IS_WINDOWS:      # Windows 上文件被占用/索引时稍等重试；手机和 Linux 权限错误等也没用
         opts['file_access_retries'] = len(core._FILE_RETRY_WAIT)
         opts['retry_sleep_functions']['file_access'] = _file_retry_sleep
     ff = ffmpeg_dir()

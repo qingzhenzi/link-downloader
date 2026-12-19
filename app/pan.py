@@ -1,4 +1,4 @@
-"""网盘部分：和后台的网盘下载引擎（pan-engine.exe，Go 编写，源码在 pan/）通信。
+"""网盘部分：和后台的网盘下载引擎（pan-engine / pan-engine.exe，Go 编写，源码在 pan/）通信。
 
 引擎负责百度网盘、夸克网盘、123云盘、Mega、PikPak 的分享解析、扫码登录和多连接下载（原 PanDL 网盘下载器的核心），
 还有磁力链接 / BT 种子（打开 = 取种子信息、列文件，一个种子一个下载任务）；
@@ -16,20 +16,19 @@ import queue
 import re
 import shutil
 import subprocess
-import sys
 import threading
 import time
 
 from PySide6.QtCore import QObject, QTimer, Signal
 
 from . import APP_VERSION
+from . import platform as platform_layer
 from .bilibili import DATA_DIR as USER_DIR
-from .config import ROOT
 
 log = logging.getLogger(__name__)
 
 DATA_DIR = os.path.join(USER_DIR, 'pan')
-OLD_PANDL_DIR = os.path.join(os.environ.get('APPDATA') or os.path.expanduser('~'), 'PanDL')
+OLD_PANDL_DIR = platform_layer.legacy_pandl_dir()
 
 # 平台 ID → 名称（顺序就是界面里的顺序）
 PROVIDERS = {'baidu': '百度网盘', 'quark': '夸克网盘', 'pan123': '123云盘', 'mega': 'Mega',
@@ -86,10 +85,8 @@ def magnet_links(text):
 
 
 def engine_path():
-    """打包版在 _internal 里；源码运行时在 pan/bin（用 编译网盘引擎.bat 生成）。"""
-    if getattr(sys, 'frozen', False):
-        return os.path.join(getattr(sys, '_MEIPASS', os.path.dirname(sys.executable)), 'pan-engine.exe')
-    return os.path.join(ROOT, 'pan', 'bin', 'pan-engine.exe')
+    """打包版在 _internal/可执行文件目录；源码运行时在 pan/bin。"""
+    return platform_layer.pan_engine_path()
 
 
 def migrate_pandl_accounts():
@@ -191,10 +188,15 @@ class Engine(QObject):
         try:
             migrate_pandl_accounts()
             os.makedirs(DATA_DIR, exist_ok=True)
+            env = None
+            if platform_layer.IS_LINUX:
+                env = os.environ.copy()
+                if not env.get('PAN_ENGINE_KEY'):
+                    env['PAN_ENGINE_KEY'] = platform_layer.pan_engine_key()
             self.proc = subprocess.Popen(
                 [exe, '-data', DATA_DIR, '-download', download_dir, '-app-version', APP_VERSION],
                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+                env=env, **platform_layer.no_window_kwargs())
         except OSError as e:
             self._fail(f'网盘解析组件启动失败：{e}')
             return

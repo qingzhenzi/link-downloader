@@ -11,7 +11,6 @@ import html
 import ctypes
 import math
 import os
-import sys
 import tempfile
 import time
 import weakref
@@ -33,6 +32,7 @@ from PySide6.QtWidgets import (
 from . import config, icons, theme
 from .theme import PLATFORM_COLORS, P, c
 from .titlebar import TITLE_H
+from . import platform as platform_layer
 
 
 def plain_tip(text):
@@ -1928,7 +1928,7 @@ def _dwm(hwnd, attr, value):
 
 def style_window(w, caption_role='bg'):
     """Win11：标题栏和窗口同色（深色模式下标题栏也变深）。"""
-    if sys.platform != 'win32':
+    if not platform_layer.IS_WINDOWS:
         return
     try:
         hwnd = int(w.winId())
@@ -1941,7 +1941,7 @@ def style_window(w, caption_role='bg'):
 
 
 def round_popup(w):
-    if sys.platform != 'win32':
+    if not platform_layer.IS_WINDOWS:
         return
     try:
         hwnd = int(w.winId())

@@ -13,6 +13,7 @@ Windows 上父进程退出不会带走子进程：退出软件时如果正在合
 顺便：干重活的后台子进程（ffmpeg / ffprobe：合并音视频、转音频格式、嵌封面、生成弹幕版；网盘引擎：下载、校验大文件）
 用「低于正常」优先级启动（1-11，有用户反馈下载时电脑卡顿）。电脑空闲时速度不受影响，用户在用别的程序时让着它们。
 """
+import atexit
 import logging
 import ctypes
 import os
@@ -23,8 +24,12 @@ from contextlib import contextmanager
 from ctypes import wintypes
 
 from . import ffmpeg_runner
+from .platform import IS_POSIX, IS_WINDOWS
 
 _job = None
+_children = []
+_children_lock = threading.Lock()
+_installed = False
 _local = threading.local()
 
 _KILL_ON_JOB_CLOSE = 0x2000
@@ -77,11 +82,13 @@ class _ExtendedLimits(ctypes.Structure):
 
 
 def install():
-    """程序启动时调用一次。返回是否生效（不是 Windows、或系统不允许时返回 False，软件照常运行）。"""
+    """程序启动时调用一次。返回是否生效（系统不允许时返回 False，软件照常运行）。"""
     global _job
-    if _job is not None:
+    if _installed:
         return True
-    if sys.platform != 'win32':
+    if IS_POSIX:
+        return _install_posix()
+    if not IS_WINDOWS:
         return False
     try:
         k32 = ctypes.WinDLL('kernel32', use_last_error=True)
@@ -123,6 +130,56 @@ def install():
     return True
 
 
+def _install_posix():
+    """Linux/macOS：登记由软件启动的子进程，退出时一并结束；后台重活调低优先级。"""
+    global _installed
+    if _installed:
+        return True
+    original = subprocess.Popen.__init__
+
+    def init(self, *args, **kwargs):
+        cmd = args[0] if args else kwargs.get('args')
+        detached = bool(getattr(_local, 'detached', 0))
+        # 独立进程组：关闭浏览器/ffmpeg 时可以连它启动的子进程一起结束，不会误杀软件自己。
+        if not detached and 'start_new_session' not in kwargs and len(args) < 24:
+            kwargs['start_new_session'] = True
+        original(self, *args, **kwargs)
+        if detached:
+            return
+        with _children_lock:
+            _children[:] = [p for p in _children if p.poll() is None]
+            _children.append(self)
+        if cmd is not None:
+            from .platform import set_background_priority
+            set_background_priority(self.pid, cmd)
+
+    subprocess.Popen.__init__ = init
+    _installed = True
+    atexit.register(shutdown)
+    return True
+
+
+def shutdown():
+    """结束所有还没有退出的子进程（正常退出和异常退出都会走到这里）。"""
+    with _children_lock:
+        procs = list(_children)
+        _children.clear()
+    for proc in procs:
+        try:
+            if proc.poll() is None:
+                from .platform import kill_process_tree
+                kill_process_tree(proc, force=False, timeout=1.5)
+        except Exception as fallback:  # noqa: BLE001
+            logging.getLogger(__name__).info('退出时结束子进程失败：%s', type(fallback).__name__)
+    for proc in procs:
+        try:
+            if proc.poll() is None:
+                from .platform import kill_process_tree
+                kill_process_tree(proc, force=True, timeout=1)
+        except Exception as fallback:  # noqa: BLE001
+            logging.getLogger(__name__).info('强制结束子进程失败：%s', type(fallback).__name__)
+
+
 def free_children():
     """打包版：之后从软件里打开的播放器、浏览器等，不再加载安装文件夹里的 DLL。
 
@@ -131,7 +188,7 @@ def free_children():
     安装程序报「错误代码 5，拒绝访问」。Qt 的插件路径（环境变量）也会传下去，让别的 Qt 程序找到我们的插件。
     要在 QApplication 建好以后调用（那时 Qt 已经读过插件路径）。"""
     base = getattr(sys, '_MEIPASS', None)
-    if sys.platform != 'win32' or not base:
+    if not IS_WINDOWS or not base:
         return
     os.add_dll_directory(base)          # 自己以后再加载的模块照样找得到（这个设置不会传给别的程序）
     ctypes.windll.kernel32.SetDllDirectoryW(None)
@@ -148,7 +205,7 @@ def run_ffmpeg(cmd, cwd=None, should_stop=None):
 def stay_awake():
     """告诉系统「还在干活」：重新计「多久不用就睡眠」的时间。下载、录直播、合并时隔一会儿叫一次，电脑就不会下到一半
     自己睡着（屏幕照常会关）；没有数据在传了就不再叫，该睡还是会睡。"""
-    if os.name == 'nt':
+    if IS_WINDOWS:
         ctypes.windll.kernel32.SetThreadExecutionState(1)        # ES_SYSTEM_REQUIRED
 
 

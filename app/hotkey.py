@@ -1,9 +1,10 @@
 """Windows 全局快捷键（RegisterHotKey）：软件在后台或最小化到托盘时也能响应。"""
 import ctypes
-import sys
 from ctypes import wintypes
 
 from PySide6.QtCore import QAbstractNativeEventFilter, QObject, Signal
+
+from . import platform as platform_layer
 
 WM_HOTKEY = 0x0312
 MOD_ALT, MOD_CONTROL, MOD_SHIFT, MOD_WIN, MOD_NOREPEAT = 0x1, 0x2, 0x4, 0x8, 0x4000
@@ -50,18 +51,22 @@ class _Filter(QAbstractNativeEventFilter):
 class GlobalHotkey(QObject):
     activated = Signal()
 
+    @staticmethod
+    def supported():
+        return platform_layer.IS_WINDOWS
+
     def __init__(self, app, parent=None):
         super().__init__(parent)
         self.current = ''
         self._filter = None
-        if sys.platform == 'win32':
+        if platform_layer.IS_WINDOWS:
             self._filter = _Filter(self)
             app.installNativeEventFilter(self._filter)
 
     def register(self, seq):
         """注册（会先取消旧的）。返回 True / False（快捷键格式不对或已被其它程序占用）。"""
         self.unregister()
-        if sys.platform != 'win32' or not seq:
+        if not platform_layer.IS_WINDOWS or not seq:
             return False
         parsed = parse(seq)
         if not parsed:
@@ -73,6 +78,6 @@ class GlobalHotkey(QObject):
         return False
 
     def unregister(self):
-        if sys.platform == 'win32' and self.current:
+        if platform_layer.IS_WINDOWS and self.current:
             ctypes.windll.user32.UnregisterHotKey(None, HOTKEY_ID)
         self.current = ''

@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (
 
 from .ui_kit import label as _label
 from . import APP_NAME, APP_VERSION, avatar, bilibili, core_update, hotkey, pan, theme, ui
+from . import platform as platform_layer
 from .config import (
     BROWSERS, CODEC_PREFERENCES, COOKIE_MODES, DANMAKU_AREAS, DATA, FILENAME_TEMPLATES, PENDING, ROOT, SUB_LANG_MODES,
     SUBFOLDER_MODES, has_legacy_data, import_legacy,
@@ -284,7 +285,7 @@ class SettingsPanel(ui.Overlay):
         seg = Segmented([('system', 'monitor', '跟随系统'), ('light', 'sun', '浅色'), ('dark', 'moon', '深色')],
                         self.s.theme)
         seg.changed.connect(self.win.apply_theme)
-        self._row(lay, '主题', '跟随 Windows 的浅色 / 深色设置，或固定一种', seg)
+        self._row(lay, '主题', ('跟随 Windows 的浅色 / 深色设置，或固定一种' if platform_layer.IS_WINDOWS else '跟随系统的浅色 / 深色设置，或固定一种'), seg)
         self._row(lay, '深色时用纯黑（OLED）', '背景变成纯黑，OLED 屏上黑色部分不发光、更省电。已针对纯黑做了护眼处理：'
                   '文字不用纯白、滚动的内容放在深灰卡片上减少拖影、用细边框分层。看久了累眼可以关掉，用官方的深灰色',
                   self._toggle('dark_oled', on_change=self.win.apply_oled))
@@ -319,8 +320,11 @@ class SettingsPanel(ui.Overlay):
         self.hotkey_edit.setPlaceholderText('例如 Ctrl+Alt+D')
         self.hotkey_edit.setFixedWidth(180)
         self.hotkey_edit.editingFinished.connect(self._set_hotkey)
-        self.hotkey_desc = self._row(lay, '全局快捷键', '在任何地方复制视频链接后按下，软件会弹出来并开始解析；留空 = 不使用',
-                                     self.hotkey_edit)
+        hotkey_tip = ('在任何地方复制视频链接后按下，软件会弹出来并开始解析；留空 = 不使用'
+                      if hotkey.GlobalHotkey.supported() else '当前桌面环境暂不支持全局快捷键；托盘菜单仍可解析剪贴板')
+        self.hotkey_desc = self._row(lay, '全局快捷键', hotkey_tip, self.hotkey_edit)
+        if not hotkey.GlobalHotkey.supported():
+            self.hotkey_edit.setEnabled(False)
         self._row(lay, '剪贴板提示', '复制了新链接、切回本窗口时，在输入框上方提示是否解析',
                   self._toggle('auto_parse_clipboard'))
 
@@ -341,8 +345,10 @@ class SettingsPanel(ui.Overlay):
         latin = [f for f in fams if not f.startswith('@')]
         self._row(lay, '英文字体', '界面里的英文和数字用这个字体；中文不受影响。可以选电脑上已经安装的任何字体',
                   self._font_combo('font_latin', [('', '默认（VDSans，开源）')] + [(f, f) for f in latin], 260))
-        self._row(lay, '中文字体', '界面里的中文用这个字体', self._font_combo('font_cjk', [('', '默认（微软雅黑）')] +
-                                                                [(f, f) for f in cjk if f != 'Microsoft YaHei UI'], 260))
+        default_cjk = getattr(theme, 'DEFAULT_CJK', '系统中文黑体')
+        cjk_default_label = '默认（微软雅黑）' if platform_layer.IS_WINDOWS else '默认（系统中文黑体）'
+        self._row(lay, '中文字体', '界面里的中文用这个字体', self._font_combo('font_cjk', [('', cjk_default_label)] +
+                                                                [(f, f) for f in cjk if f != default_cjk], 260))
         self._row(lay, '标题字体', '首页问候语、页面标题等用的衬线字体（英文部分）',
                   self._font_combo('font_serif', [('', '默认（VDSerif，开源）')] + [(f, f) for f in latin], 260))
         self._section(lay, '预览')
@@ -417,6 +423,9 @@ class SettingsPanel(ui.Overlay):
 
     def _set_hotkey(self):
         text = self.hotkey_edit.text().strip()
+        if not hotkey.GlobalHotkey.supported():
+            self.hotkey_desc.set_status('当前桌面环境暂不支持全局快捷键', error=bool(text))
+            return
         ok = not text or hotkey.parse(text) is not None
         # 格式不对是错误，一直显示；平时的那句是说明
         self.hotkey_desc.set_status('' if ok else '格式不对：需要 Ctrl / Alt / Win + 字母、数字或 F1~F12，例如 Ctrl+Alt+D',
@@ -803,7 +812,7 @@ class SettingsPanel(ui.Overlay):
             want = [(again, 'primary' if gone else '', self._pan_login), ('退出登录', 'danger', self._pan_logout)]
         else:
             desc.set_tip(a.get('note') or '')
-            desc.set_status('未登录。登录信息加密保存在本机（只有当前 Windows 用户能解开）')
+            desc.set_status(('未登录。登录信息加密保存在本机（只有当前 Windows 用户能解开）' if platform_layer.IS_WINDOWS else '未登录。登录信息加密保存在本机（只有当前系统用户能解开）'))
             want = [('登录' if web else '扫码登录', 'primary', self._pan_login)]
         desc.show()
         have = [box.itemAt(i).widget() for i in range(box.count())]
@@ -858,7 +867,7 @@ class SettingsPanel(ui.Overlay):
             box.addWidget(_btn('退出登录', self.win.tg_logout, 'danger'))
         else:
             desc.set_tip('解析 Telegram 频道、群组里的视频和音频要先登录（公开频道也要）。可以扫码，也可以用手机号 + 验证码')
-            desc.set_status('未登录。登录信息加密保存在本机（只有当前 Windows 用户能解开）' +
+            desc.set_status(('未登录。登录信息加密保存在本机（只有当前 Windows 用户能解开）' if platform_layer.IS_WINDOWS else '未登录。登录信息加密保存在本机（只有当前系统用户能解开）') +
                             ('' if st.get('hasApi', True) else '；这个版本需要先填 API 凭据（登录窗口里有说明）'))
             box.addWidget(_btn('登录', lambda: self.win.tg_login(), 'primary'))
         desc.show()
@@ -892,7 +901,7 @@ class SettingsPanel(ui.Overlay):
     def _open_cookie_dir(self):
         from . import core
         os.makedirs(core.COOKIE_DIR, exist_ok=True)
-        os.startfile(core.COOKIE_DIR)
+        platform_layer.open_path(core.COOKIE_DIR)
 
     def _sync_cookie_widgets(self):
         mode = self.cookie_mode.currentData()
@@ -982,7 +991,7 @@ class SettingsPanel(ui.Overlay):
         self._proc = QProcess(self)
         self._proc.setProcessChannelMode(QProcess.MergedChannels)
         self._proc.finished.connect(self._update_done)
-        self._proc.start(sys.executable.replace('pythonw.exe', 'python.exe'),
+        self._proc.start(sys.executable if not platform_layer.IS_WINDOWS else sys.executable.replace('pythonw.exe', 'python.exe'),
                          ['-m', 'pip', 'install', '-U', '--disable-pip-version-check',
                           *(['--pre'] if self.s.core_channel == 'nightly' else []), 'yt-dlp[default,curl-cffi]'])
 
@@ -1187,7 +1196,7 @@ class SettingsPanel(ui.Overlay):
                 folder = os.path.join(getattr(sys, '_MEIPASS', ROOT), 'notices')
                 try:
                     texts = []
-                    for name in ('windows', 'common'):
+                    for name in (platform_layer.update_platform(), 'common'):
                         with open(os.path.join(folder, name + '.txt'), encoding='utf-8') as f:
                             texts.append(f.read())
                     reader.setPlainText('\n\n'.join(texts))
@@ -1212,7 +1221,7 @@ class SettingsPanel(ui.Overlay):
         self._section(lay, '数据')
         box = QHBoxLayout()
         box.setSpacing(6)
-        box.addWidget(_btn('打开', lambda: os.startfile(DATA)))
+        box.addWidget(_btn('打开', lambda: platform_layer.open_path(DATA)))
         box.addWidget(_btn('导入旧版数据…', self._import_legacy))
         self._row(lay, '数据文件夹', '设置、历史记录、登录信息、头像和日志都在这里，卸载或升级软件不会丢：', box, status=DATA)
         lay.addSpacing(18)
@@ -1220,7 +1229,7 @@ class SettingsPanel(ui.Overlay):
         h.setSpacing(8)
         from .gui import GITHUB_URL
         h.addWidget(_btn('GitHub 项目主页', lambda: QDesktopServices.openUrl(QUrl(GITHUB_URL)), 'primary'))
-        h.addWidget(_btn('打开程序文件夹', lambda: os.startfile(ROOT)))
+        h.addWidget(_btn('打开程序文件夹', lambda: platform_layer.open_path(ROOT)))
         h.addStretch(1)
         lay.addLayout(h)
 
@@ -1237,7 +1246,7 @@ class SettingsPanel(ui.Overlay):
 
         def work():
             try:
-                self._sig.app_done.emit(app_update.check('windows', proxy=proxy), '')
+                self._sig.app_done.emit(app_update.check(app_update.current_platform(), proxy=proxy), '')
             except Exception as e:  # noqa: BLE001
                 self._sig.app_done.emit(None, str(e))
         threading.Thread(target=work, daemon=True).start()
@@ -1264,7 +1273,7 @@ class SettingsPanel(ui.Overlay):
         if os.path.normcase(os.path.abspath(src)) == os.path.normcase(os.path.abspath(DATA)):
             return
         if not has_legacy_data(src):
-            ui.alert(self.win, '没有找到旧版的数据', '这个文件夹里没有 config.json / history.db。\n请选择旧版软件 exe 所在的那个文件夹。')
+            ui.alert(self.win, '没有找到旧版的数据', ('这个文件夹里没有 config.json / history.db。\n请选择旧版软件 exe 所在的那个文件夹。' if platform_layer.IS_WINDOWS else '这个文件夹里没有 config.json / history.db。\n请选择旧版软件程序文件所在的那个文件夹。'))
             return
         if not ui.confirm(self.win, '用旧版的数据替换现在的？', '会换成这个文件夹里的设置、历史记录、网站登录信息和头像。\n'
                           '旧文件夹里的文件不会动。导入后需要重新打开软件。', ok='导入', danger=True):

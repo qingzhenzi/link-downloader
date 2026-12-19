@@ -13,7 +13,6 @@
 """
 import base64
 import copy
-import ctypes
 from dataclasses import dataclass
 import hashlib
 import http.server
@@ -31,6 +30,7 @@ import webbrowser
 
 from .config import DATA
 from . import secure_store, fsutil
+from . import platform as platform_layer
 from .secure_store import dpapi as _dpapi      # 2.5 及以前的令牌文件格式（Windows），读旧文件用
 
 DIR = os.path.join(DATA, 'gdrive')
@@ -171,16 +171,7 @@ def file_md5(path, cancelled=lambda: False):
 
 def to_recycle_bin(path):
     """移到回收站（可以恢复）；失败返回 False。"""
-    if os.name != 'nt':
-        return False
-
-    class SHFILEOPSTRUCTW(ctypes.Structure):
-        _fields_ = [('hwnd', ctypes.c_void_p), ('wFunc', ctypes.c_uint), ('pFrom', ctypes.c_wchar_p),
-                    ('pTo', ctypes.c_wchar_p), ('fFlags', ctypes.c_uint16), ('fAnyOperationsAborted', ctypes.c_int),
-                    ('hNameMappings', ctypes.c_void_p), ('lpszProgressTitle', ctypes.c_wchar_p)]
-    # FO_DELETE=3；FOF_ALLOWUNDO|FOF_NOCONFIRMATION|FOF_SILENT|FOF_NOERRORUI
-    op = SHFILEOPSTRUCTW(None, 3, os.path.abspath(path) + '\0', None, 0x40 | 0x10 | 0x4 | 0x400, 0, None, None)
-    return ctypes.windll.shell32.SHFileOperationW(ctypes.byref(op)) == 0 and not os.path.exists(path)
+    return platform_layer.trash_path(path)
 
 
 # ---------------------------------------------------------------- 登录

@@ -15,20 +15,36 @@
 import logging
 import json
 import os
+import shutil
 import subprocess
 import threading
 import time
 
+from . import platform as platform_layer
 from .config import DATA
 
 PROFILE_DIR = os.path.join(DATA, 'browser')
 _OWNER = 'vd_browser.txt'           # 配置目录里记着它是哪个浏览器的
 # 能用的浏览器（都是 Chromium 内核，开窗口、读 Cookie 的办法一样），排在前面的优先
-_KNOWN = (('Edge', 'msedge.exe', r'Microsoft\Edge\Application\msedge.exe'),
-          ('Chrome', 'chrome.exe', r'Google\Chrome\Application\chrome.exe'),
-          ('Brave', 'brave.exe', r'BraveSoftware\Brave-Browser\Application\brave.exe'))
-NAMES = tuple(k[0] for k in _KNOWN)
-NOT_FOUND = '没有找到 Edge、Chrome 或 Brave 浏览器'
+if platform_layer.IS_WINDOWS:
+    _KNOWN = (('Edge', 'msedge.exe', r'Microsoft\Edge\Application\msedge.exe'),
+              ('Chrome', 'chrome.exe', r'Google\Chrome\Application\chrome.exe'),
+              ('Brave', 'brave.exe', r'BraveSoftware\Brave-Browser\Application\brave.exe'))
+    _LINUX_KNOWN = ()
+elif platform_layer.IS_LINUX:
+    _KNOWN = ()
+    # Linux 上常见的 Chromium 内核浏览器：按显示名匹配 PATH 里的可执行文件。
+    _LINUX_KNOWN = (
+        ('Chrome', ('google-chrome', 'google-chrome-stable')),
+        ('Chromium', ('chromium', 'chromium-browser')),
+        ('Brave', ('brave-browser', 'brave')),
+        ('Edge', ('microsoft-edge', 'microsoft-edge-stable')),
+    )
+else:
+    _KNOWN = ()
+    _LINUX_KNOWN = ()
+NAMES = tuple((k[0] for k in _KNOWN) if platform_layer.IS_WINDOWS else (k[0] for k in _LINUX_KNOWN))
+NOT_FOUND = '没有找到可用的 Chromium 内核浏览器（Chrome、Chromium、Brave 或 Edge）'
 
 
 class BrowserError(RuntimeError):
@@ -37,7 +53,9 @@ class BrowserError(RuntimeError):
 
 # ---------------------------------------------------------------- 找浏览器
 def _app_path(exe):
-    """注册表 App Paths 里登记的安装位置"""
+    """注册表 App Paths 里登记的安装位置（仅 Windows）。"""
+    if not platform_layer.IS_WINDOWS:
+        return None
     try:
         import winreg
     except ImportError:
@@ -63,13 +81,19 @@ def prefer(name):
 
 def installed():
     """电脑上装了哪些：[(名字, 路径)]，优先的在前面。"""
-    env = os.environ.get
-    roots = [env('ProgramFiles(x86)'), env('ProgramFiles'), env('LOCALAPPDATA')]
     out = []
-    for name, exe, rel in _KNOWN:
-        path = _app_path(exe) or next((p for p in (os.path.join(r, rel) for r in roots if r) if os.path.isfile(p)), None)
+    if platform_layer.IS_WINDOWS:
+        env = os.environ.get
+        roots = [env('ProgramFiles(x86)'), env('ProgramFiles'), env('LOCALAPPDATA')]
+        for name, exe, rel in _KNOWN:
+            path = _app_path(exe) or next((p for p in (os.path.join(r, rel) for r in roots if r) if os.path.isfile(p)), None)
+            if path:
+                out.append((name, path))
+        return out
+    for name, candidates in _LINUX_KNOWN:
+        path = next((shutil.which(exe) for exe in candidates if shutil.which(exe)), None)
         if path:
-            out.append((name, path))
+            out.append((name, os.path.abspath(path)))
     return out
 
 
@@ -85,7 +109,7 @@ def find_browser(name=''):
 
 
 def available():
-    return os.name == 'nt' and bool(find_browser()[0])
+    return bool(find_browser()[0])
 
 
 def owner():
@@ -97,7 +121,8 @@ def owner():
         pass
     if not os.path.isdir(os.path.join(PROFILE_DIR, 'Default')):
         return ''
-    return next((n for n, _ in installed() if n in ('Edge', 'Chrome')), 'Edge')
+    have = [n for n, _ in installed()]
+    return next((n for n in ('Edge', 'Chrome') if n in have), have[0] if have else '')
 
 
 def profile_dir(name=''):
@@ -236,7 +261,7 @@ class Browser:
         args += [*extra, url]
         # 这个进程在软件的 Job 里：软件退出（包括崩溃）时它跟着结束，不会留下开着调试端口的浏览器
         self.proc = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                                     stderr=subprocess.DEVNULL, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+                                     stderr=subprocess.DEVNULL, **platform_layer.no_window_kwargs())
         try:
             self.cdp = Cdp(self._wait_ws())
         except Exception as fallback:
@@ -301,8 +326,7 @@ class Browser:
             pass
         if self.proc.poll() is None:
             # 浏览器是多进程的：连它启动的子进程一起结束
-            subprocess.run(['taskkill', '/F', '/T', '/PID', str(self.proc.pid)], capture_output=True,
-                           creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+            platform_layer.kill_process_tree(self.proc, force=True)
         try:
             os.remove(self._port_file)
         except OSError:
@@ -314,28 +338,38 @@ class Browser:
 # （「此浏览器或应用可能不安全」）。所以登录时用最普通的方式打开浏览器：只指定软件自己的配置目录。
 # 这样打开的浏览器会锁住自己的 Cookie 数据库，开着的时候读不了：等用户登录好、关掉窗口（或者点「完成」由软件替他关），
 # 再像平时刷新登录那样在后台无界面地启动一下、通过调试端口读出 Cookie（那时没有网页要打开，不影响登录）。
-_NO_WINDOW = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
 
 
 def profile_processes():
     """用我们的配置目录（profile_dir，几个浏览器的开头都一样）运行着的浏览器进程：[(进程号, 是不是主进程)]。
     后台打开网页用的（webpage.py，browser-page-…）不算：它没有窗口，自己会关。"""
-    needle = PROFILE_DIR.replace("'", "''")
-    names = ' OR '.join(f"Name='{k[1]}'" for k in _KNOWN)
-    ps = (f"Get-CimInstance Win32_Process -Filter \"{names}\" | "
-          f"Where-Object {{ $_.CommandLine -and $_.CommandLine.Contains('{needle}') -and "
-          f"-not $_.CommandLine.Contains('{needle}-page-') }} | "
-          "ForEach-Object { '{0} {1}' -f $_.ProcessId, ($(if ($_.CommandLine -match '--type=') { 0 } else { 1 })) }")
-    try:
-        out = subprocess.run(['powershell', '-NoProfile', '-Command', ps], capture_output=True, text=True,
-                             timeout=20, creationflags=_NO_WINDOW).stdout
-    except (OSError, subprocess.SubprocessError):
-        return []
+    needle = PROFILE_DIR
+    if platform_layer.IS_WINDOWS:
+        needle_sql = needle.replace("'", "''")
+        names = ' OR '.join(f"Name='{k[1]}'" for k in _KNOWN)
+        ps = (f"Get-CimInstance Win32_Process -Filter \"{names}\" | "
+              f"Where-Object {{ $_.CommandLine -and $_.CommandLine.Contains('{needle_sql}') -and "
+              f"-not $_.CommandLine.Contains('{needle_sql}-page-') }} | "
+              "ForEach-Object { '{0} {1}' -f $_.ProcessId, ($(if ($_.CommandLine -match '--type=') { 0 } else { 1 })) }")
+        try:
+            out = subprocess.run(['powershell', '-NoProfile', '-Command', ps], capture_output=True, text=True,
+                                 timeout=20, **platform_layer.no_window_kwargs()).stdout
+        except (OSError, subprocess.SubprocessError):
+            return []
+        rows = []
+        for line in out.split('\n'):
+            parts = line.split()
+            if len(parts) == 2 and parts[0].isdigit():
+                rows.append((int(parts[0]), parts[1] == '1'))
+        return rows
     rows = []
-    for line in out.split('\n'):
-        parts = line.split()
-        if len(parts) == 2 and parts[0].isdigit():
-            rows.append((int(parts[0]), parts[1] == '1'))
+    for pid, cmd in platform_layer.process_commands():
+        if not cmd:
+            continue
+        joined = ' '.join(cmd)
+        if needle not in joined or f'{needle}-page-' in joined:
+            continue
+        rows.append((pid, '--type=' not in cmd))
     return rows
 
 
@@ -362,13 +396,13 @@ def close_plain(timeout=10):
     procs = profile_processes()
     for pid, main in procs:
         if main:
-            subprocess.run(['taskkill', '/PID', str(pid)], capture_output=True, creationflags=_NO_WINDOW)
+            platform_layer.terminate_pid(pid, force=False, timeout=0)
     t0 = time.monotonic()
     while procs and time.monotonic() - t0 < timeout:
         time.sleep(0.5)
         procs = profile_processes()
     for pid, _main in procs:
-        subprocess.run(['taskkill', '/F', '/T', '/PID', str(pid)], capture_output=True, creationflags=_NO_WINDOW)
+        platform_layer.terminate_pid(pid, force=True)
     if procs:
         time.sleep(1)
 

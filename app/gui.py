@@ -28,6 +28,7 @@ from . import (
 )
 from .bili_dialog import BiliLoginDialog
 from .config import DATA, ROOT, Settings, ffmpeg_dir
+from . import platform as platform_layer
 from .episode_dialog import EpisodeDialog
 from .folder_dialog import FolderDialog, TextDialog
 from .cloud_ui import CloudMixin, task_cloud_text
@@ -353,8 +354,8 @@ class MainWindow(CloudMixin, PanMixin, TgMixin, SniffMixin, UpdateMixin, BiliMix
         QTimer.singleShot(1500, self._secure_cookies)
         if not ffmpeg_dir():
             QTimer.singleShot(300, lambda: ui.alert(
-                self, '没有找到 ffmpeg', '程序目录下的 ffmpeg 文件夹不见了：YouTube、B站 等需要合并音视频的高清格式将无法下载。\n'
-                                       '重新安装软件可以恢复。'))
+                self, '没有找到 ffmpeg', '找不到 ffmpeg / ffprobe：YouTube、B站 等需要合并音视频的高清格式将无法下载。\n'
+                                       '请把 ffmpeg 放进程序目录的 ffmpeg 文件夹，或安装到系统 PATH 后重新打开软件。'))
 
     # ------------------------------------------------------------ 界面
     def _build_ui(self):
@@ -806,7 +807,7 @@ class MainWindow(CloudMixin, PanMixin, TgMixin, SniffMixin, UpdateMixin, BiliMix
         # 有弹幕版时优先打开弹幕版（弹幕流畅，任何播放器都能看）
         path = task.burned_path if task.burned_path and os.path.exists(task.burned_path) else task.filepath
         if path and os.path.exists(path):
-            os.startfile(path)
+            platform_layer.open_path(path)
         else:
             self.notify('文件不存在（可能已被移动或删除）', 'error')
 
@@ -944,6 +945,9 @@ class MainWindow(CloudMixin, PanMixin, TgMixin, SniffMixin, UpdateMixin, BiliMix
         self._submit_text(text, submitted)
 
     def _apply_hotkey(self, silent=False):
+        if not self.hotkey.supported():
+            self.hotkey.unregister()
+            return
         seq = (self.settings.hotkey or '').strip()
         if not seq:
             self.hotkey.unregister()
@@ -972,7 +976,7 @@ class MainWindow(CloudMixin, PanMixin, TgMixin, SniffMixin, UpdateMixin, BiliMix
         if task.status in (core.DONE, core.EXISTS):
             m.addAction(ic('play_circle'), '打开文件', lambda: self._open_file(task))
             if task.burned_path and os.path.exists(task.burned_path) and task.filepath and task.filepath != task.burned_path:
-                m.addAction(ic('film'), '打开原视频（不带弹幕）', lambda: os.startfile(task.filepath))
+                m.addAction(ic('film'), '打开原视频（不带弹幕）', lambda: platform_layer.open_path(task.filepath))
         m.addAction(ic('folder'), '打开所在文件夹',
                     lambda: reveal_in_explorer(task.filepath or task._expected_name or task.out_dir))
         if task.status == core.FAILED and task.files.dump()['files']:
@@ -1008,7 +1012,7 @@ class MainWindow(CloudMixin, PanMixin, TgMixin, SniffMixin, UpdateMixin, BiliMix
     def _open_dir(self):
         d = self.settings.download_dir
         os.makedirs(d, exist_ok=True)
-        os.startfile(d)
+        platform_layer.open_path(d)
 
     def _open_settings(self, page=None):
         if self.settings_panel is None:
@@ -1293,6 +1297,7 @@ class MainWindow(CloudMixin, PanMixin, TgMixin, SniffMixin, UpdateMixin, BiliMix
             thread.start()
         finish(self._save_tasks)
         finish(self._save_settings)
+        finish(proc_job.shutdown)
         for thread in threads:
             thread.join(max(0, deadline - time.monotonic()))
         if self._restart_pending:
@@ -1304,7 +1309,7 @@ class MainWindow(CloudMixin, PanMixin, TgMixin, SniffMixin, UpdateMixin, BiliMix
 def _arm_exit_timeout():
     # Python 退出时还会等线程池中正在执行的任务。Windows 到时只结束本进程，
     # 不走已停止其他线程后仍会触发 Qt 清理的 CRT 退出路径。
-    if sys.platform == 'win32':
+    if platform_layer.IS_WINDOWS:
         import ctypes
         terminate = ctypes.windll.kernel32.TerminateProcess
         timer = threading.Timer(9, terminate, args=(ctypes.c_void_p(-1), 0))
@@ -1365,7 +1370,7 @@ APP_ID = 'VideoDownloader.App'
 
 def run(instance=None):
     _setup_logging()
-    if sys.platform == 'win32':
+    if platform_layer.IS_WINDOWS:
         try:
             import ctypes
             ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(APP_ID)
