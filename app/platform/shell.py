@@ -56,13 +56,15 @@ def reveal_path(path: str) -> bool:
         return False
     target = os.path.abspath(value)
     if IS_WINDOWS:
+        if os.path.isdir(target):
+            return open_path(target)
         try:
             if os.path.exists(target):
                 subprocess.Popen(['explorer', '/select,', os.path.normpath(target)],
                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **process.no_window_kwargs())
                 return True
         except OSError:
-            return open_path(os.path.dirname(target) if not os.path.isdir(target) else target)
+            return open_path(os.path.dirname(target))
     if IS_MACOS:
         try:
             if os.path.exists(target):
